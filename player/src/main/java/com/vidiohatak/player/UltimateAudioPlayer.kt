@@ -116,7 +116,13 @@ fun UltimateAudioPlayer(
     var hardwareEq by remember { mutableStateOf<Equalizer?>(null) }
     var eqBandFreqs by remember { mutableStateOf(listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")) }
 
-    val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember(context) {
+        runCatching { ExoPlayer.Builder(context).build() }
+            .onFailure { err ->
+                playerError = "تعذر تهيئة مشغل الصوت: ${err.localizedMessage ?: err.javaClass.simpleName}"
+            }
+            .getOrNull()
+    }
 
     val coverBitmap = remember(metadata.embeddedArt) {
         metadata.embeddedArt?.let { bytes ->
@@ -124,19 +130,26 @@ fun UltimateAudioPlayer(
         }
     }
 
-    LaunchedEffect(currentTrack.uri) {
+    LaunchedEffect(exoPlayer, currentTrack.uri) {
+        val player = exoPlayer ?: return@LaunchedEffect
         if (currentTrack.uri.isBlank()) return@LaunchedEffect
         playerError = null
         onCurrentTrackChanged(currentTrack)
-        metadata = extractAudioMetadata(context, currentTrack.uri, currentTrack.title)
-        val resumePos = savedPositionForUri(currentTrack.uri)
-        exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(currentTrack.uri)))
-        if (resumePos > 2_000L) {
-            exoPlayer.seekTo(resumePos)
-            positionMs = resumePos
+        runCatching {
+            metadata = extractAudioMetadata(context, currentTrack.uri, currentTrack.title)
+            val resumePos = savedPositionForUri(currentTrack.uri)
+            player.setMediaItem(MediaItem.fromUri(Uri.parse(currentTrack.uri)))
+            if (resumePos > 2_000L) {
+                player.seekTo(resumePos)
+                positionMs = resumePos
+            }
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure { err ->
+            val msg = "تعذر تحميل الملف الصوتي: ${err.localizedMessage ?: err.javaClass.simpleName}"
+            playerError = msg
+            onMessage(msg)
         }
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
     }
 
     fun applyEqualizerToAudioSession(sessionId: Int) {
@@ -166,80 +179,91 @@ fun UltimateAudioPlayer(
     }
 
     DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-                if (!playing && currentTrack.uri.isNotBlank()) {
-                    onSavePlaybackPosition(
-                        currentTrack.uri,
-                        exoPlayer.currentPosition.coerceAtLeast(0L),
-                        exoPlayer.duration.coerceAtLeast(0L)
-                    )
+        val player = exoPlayer
+        if (player == null) {
+            onDispose {
+                runCatching { hardwareEq?.release() }
+                hardwareEq = null
+            }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                    if (!playing && currentTrack.uri.isNotBlank()) {
+                        onSavePlaybackPosition(
+                            currentTrack.uri,
+                            player.currentPosition.coerceAtLeast(0L),
+                            player.duration.coerceAtLeast(0L)
+                        )
+                    }
                 }
-            }
 
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                applyEqualizerToAudioSession(audioSessionId)
-            }
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    applyEqualizerToAudioSession(audioSessionId)
+                }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                    applyEqualizerToAudioSession(exoPlayer.audioSessionId)
-                } else if (playbackState == Player.STATE_ENDED) {
-                    onSavePlaybackPosition(currentTrack.uri, 0L, durationMs)
-                    when (repeatMode) {
-                        RepeatModeOption.ONE -> {
-                            exoPlayer.seekTo(0L)
-                            exoPlayer.play()
-                        }
-                        RepeatModeOption.ALL -> {
-                            currentIndex = if (shuffleEnabled && playlist.size > 1) {
-                                (playlist.indices - currentIndex).random()
-                            } else {
-                                (currentIndex + 1) % playlist.size.coerceAtLeast(1)
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        durationMs = player.duration.coerceAtLeast(0L)
+                        applyEqualizerToAudioSession(player.audioSessionId)
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        onSavePlaybackPosition(currentTrack.uri, 0L, durationMs)
+                        when (repeatMode) {
+                            RepeatModeOption.ONE -> {
+                                player.seekTo(0L)
+                                player.play()
                             }
-                        }
-                        RepeatModeOption.OFF -> {
-                            if (shuffleEnabled && playlist.size > 1) {
-                                currentIndex = (playlist.indices - currentIndex).random()
-                            } else if (currentIndex < playlist.lastIndex) {
-                                currentIndex++
+                            RepeatModeOption.ALL -> {
+                                currentIndex = if (shuffleEnabled && playlist.size > 1) {
+                                    (playlist.indices - currentIndex).random()
+                                } else {
+                                    (currentIndex + 1) % playlist.size.coerceAtLeast(1)
+                                }
+                            }
+                            RepeatModeOption.OFF -> {
+                                if (shuffleEnabled && playlist.size > 1) {
+                                    currentIndex = (playlist.indices - currentIndex).random()
+                                } else if (currentIndex < playlist.lastIndex) {
+                                    currentIndex++
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            override fun onPlayerError(error: PlaybackException) {
-                val msg = "تعذر تشغيل الملف الصوتي: ${error.localizedMessage ?: error.errorCodeName}"
-                playerError = msg
-                onMessage(msg)
+                override fun onPlayerError(error: PlaybackException) {
+                    val msg = "تعذر تشغيل الملف الصوتي: ${error.localizedMessage ?: error.errorCodeName}"
+                    playerError = msg
+                    onMessage(msg)
+                }
             }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            if (currentTrack.uri.isNotBlank()) {
-                onSavePlaybackPosition(
-                    currentTrack.uri,
-                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                    exoPlayer.duration.coerceAtLeast(0L)
-                )
+            player.addListener(listener)
+            onDispose {
+                if (currentTrack.uri.isNotBlank()) {
+                    runCatching {
+                        onSavePlaybackPosition(
+                            currentTrack.uri,
+                            player.currentPosition.coerceAtLeast(0L),
+                            player.duration.coerceAtLeast(0L)
+                        )
+                    }
+                }
+                runCatching { player.removeListener(listener) }
+                runCatching { hardwareEq?.release() }
+                hardwareEq = null
+                runCatching { player.release() }
             }
-            exoPlayer.removeListener(listener)
-            runCatching { hardwareEq?.release() }
-            hardwareEq = null
-            exoPlayer.release()
         }
     }
 
     // Position ticker & Sleep Timer countdown
     LaunchedEffect(exoPlayer, currentTrack.uri, isPlaying) {
+        val player = exoPlayer ?: return@LaunchedEffect
         var tick = 0
         while (true) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = player.currentPosition.coerceAtLeast(0L)
             positionMs = pos
-            if (durationMs <= 0L) durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            if (durationMs <= 0L) durationMs = player.duration.coerceAtLeast(0L)
             tick++
             if (tick % 4 == 0 && isPlaying && currentTrack.uri.isNotBlank()) {
                 onSavePlaybackPosition(currentTrack.uri, pos, durationMs)
@@ -247,7 +271,7 @@ fun UltimateAudioPlayer(
             if (tick % 2 == 0 && sleepTimerRemainingSec > 0L) {
                 sleepTimerRemainingSec--
                 if (sleepTimerRemainingSec == 0L) {
-                    exoPlayer.pause()
+                    player.pause()
                     onMessage("انتهى مؤقت الإيقاف؛ تم إيقاف التشغيل الصوتي.")
                 }
             }
@@ -270,7 +294,7 @@ fun UltimateAudioPlayer(
                                     preset.gainsDbRatio.forEachIndexed { i, v ->
                                         if (i < bandRatios.size) bandRatios[i] = v
                                     }
-                                    applyEqualizerToAudioSession(exoPlayer.audioSessionId)
+                                    exoPlayer?.let { applyEqualizerToAudioSession(it.audioSessionId) }
                                 },
                                 label = { Text(preset.labelAr) }
                             )
@@ -283,11 +307,11 @@ fun UltimateAudioPlayer(
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Slider(
-                                value = value,
+                                value = value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
                                 onValueChange = { next ->
                                     selectedEqPreset = AudioEqPreset.CUSTOM
                                     bandRatios[idx] = next
-                                    applyEqualizerToAudioSession(exoPlayer.audioSessionId)
+                                    exoPlayer?.let { applyEqualizerToAudioSession(it.audioSessionId) }
                                 }
                             )
                         }
@@ -427,12 +451,12 @@ fun UltimateAudioPlayer(
         }
 
         Slider(
-            value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+            value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f,
             onValueChange = { fraction ->
                 if (durationMs > 0L) {
                     val target = (fraction * durationMs).toLong()
                     positionMs = target
-                    exoPlayer.seekTo(target)
+                    exoPlayer?.seekTo(target)
                 }
             },
             modifier = Modifier.fillMaxWidth().testTag("player_seek_slider")
@@ -466,20 +490,20 @@ fun UltimateAudioPlayer(
             }
             IconButton(
                 onClick = {
-                    if (currentIndex > 0) currentIndex-- else exoPlayer.seekTo(0L)
+                    if (currentIndex > 0) currentIndex-- else exoPlayer?.seekTo(0L)
                 },
                 modifier = Modifier.testTag("player_previous")
             ) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "المقطع السابق")
             }
             IconButton(
-                onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                onClick = { exoPlayer?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) } },
                 modifier = Modifier.testTag("player_rewind_10")
             ) {
                 Icon(Icons.Default.Replay10, contentDescription = "ترجيع 10 ثوان")
             }
             FilledTonalIconButton(
-                onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                onClick = { exoPlayer?.let { if (it.isPlaying) it.pause() else it.play() } },
                 modifier = Modifier.size(56.dp).testTag("player_play_pause")
             ) {
                 Icon(
@@ -488,7 +512,7 @@ fun UltimateAudioPlayer(
                 )
             }
             IconButton(
-                onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                onClick = { exoPlayer?.let { it.seekTo(it.currentPosition + 10_000L) } },
                 modifier = Modifier.testTag("player_forward_10")
             ) {
                 Icon(Icons.Default.Forward10, contentDescription = "تقديم 10 ثوان")
@@ -540,7 +564,7 @@ fun UltimateAudioPlayer(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = {
                 isMuted = !isMuted
-                exoPlayer.volume = if (isMuted) 0f else volumeLevel
+                exoPlayer?.volume = if (isMuted) 0f else volumeLevel
             }) {
                 Icon(
                     if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -548,11 +572,11 @@ fun UltimateAudioPlayer(
                 )
             }
             Slider(
-                value = if (isMuted) 0f else volumeLevel,
+                value = (if (isMuted) 0f else volumeLevel).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f,
                 onValueChange = {
                     volumeLevel = it
                     isMuted = it <= 0.01f
-                    exoPlayer.volume = it
+                    exoPlayer?.volume = it
                 },
                 modifier = Modifier.weight(1f)
             )

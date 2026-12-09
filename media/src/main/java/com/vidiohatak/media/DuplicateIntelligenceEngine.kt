@@ -15,8 +15,8 @@ object DuplicateIntelligenceEngine {
 
         // 1. EXACT matches: identical SHA-256 fingerprint (and same non-zero size)
         val byHash = items
-            .filter { !it.metadata.fingerprintSha256.isNullOrBlank() }
-            .groupBy { it.metadata.fingerprintSha256!! }
+            .mapNotNull { item -> item.metadata.fingerprintSha256?.takeIf { it.isNotBlank() }?.let { it to item } }
+            .groupBy({ it.first }, { it.second })
 
         byHash.forEach { (hash, matches) ->
             if (matches.size >= 2) {
@@ -46,13 +46,13 @@ object DuplicateIntelligenceEngine {
         for (i in withVisualHash.indices) {
             val anchor = withVisualHash[i]
             if (anchor.media.uriString in assignedUris) continue
-            val anchorHash = anchor.metadata.visualHashHex!!.toULongOrNull(16) ?: continue
+            val anchorHash = anchor.metadata.visualHashHex?.toULongOrNull(16) ?: continue
             val cluster = mutableListOf(anchor)
             for (j in (i + 1) until withVisualHash.size) {
                 val candidate = withVisualHash[j]
                 if (candidate.media.uriString in assignedUris) continue
                 if (candidate.media.mediaType != anchor.media.mediaType) continue
-                val candHash = candidate.metadata.visualHashHex!!.toULongOrNull(16) ?: continue
+                val candHash = candidate.metadata.visualHashHex?.toULongOrNull(16) ?: continue
                 val hamming = (anchorHash xor candHash).countOneBits()
                 val durClose = isDurationClose(anchor.effectiveDurationMs, candidate.effectiveDurationMs)
                 if (hamming <= 8 && durClose) {

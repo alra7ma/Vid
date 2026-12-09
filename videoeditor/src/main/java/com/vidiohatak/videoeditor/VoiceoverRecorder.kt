@@ -42,12 +42,12 @@ class VoiceoverRecorder(
             recorder = mediaRecorder
             currentOutputFile = outFile
             AppResult.Success(outFile)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             runCatching { recorder?.release() }
             recorder = null
             runCatching { outFile.delete() }
             currentOutputFile = null
-            AppResult.Error("تعذر بدء تسجيل التعليق الصوتي: ${e.localizedMessage ?: "خطأ"}", e)
+            AppResult.Error("تعذر بدء تسجيل التعليق الصوتي: ${t.localizedMessage ?: "خطأ"}", t)
         }
     }
 
@@ -64,12 +64,12 @@ class VoiceoverRecorder(
             } else {
                 AppResult.Error("لم يتم حفظ صوت صالح من الميكروفون.")
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             runCatching { active.release() }
             recorder = null
             currentOutputFile = null
             runCatching { file?.delete() }
-            AppResult.Error("فشل إنهاء التسجيل الصوتي: ${e.localizedMessage ?: "خطأ"}", e)
+            AppResult.Error("فشل إنهاء التسجيل الصوتي: ${t.localizedMessage ?: "خطأ"}", t)
         }
     }
 

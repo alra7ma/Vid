@@ -179,40 +179,51 @@ fun UltimateVideoPlayer(
     }
 
     val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            setSeekParameters(SeekParameters.CLOSEST_SYNC)
-        }
+        runCatching {
+            ExoPlayer.Builder(context).build().apply {
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            }
+        }.onFailure { err ->
+            playerError = "تعذر تهيئة مشغل الفيديو على هذا الجهاز: ${err.localizedMessage ?: err.javaClass.simpleName}"
+        }.getOrNull()
     }
 
     // Load active track cleanly with optional external SRT/VTT & resume position
-    LaunchedEffect(currentTrack.uri, externalSubtitleUri) {
+    LaunchedEffect(exoPlayer, currentTrack.uri, externalSubtitleUri) {
+        val player = exoPlayer ?: return@LaunchedEffect
         if (currentTrack.uri.isBlank()) return@LaunchedEffect
         playerError = null
         initialSeekAppliedForUri = null
         onCurrentTrackChanged(currentTrack)
 
-        val builder = MediaItem.Builder()
-            .setUri(Uri.parse(currentTrack.uri))
-            .setMediaId(currentTrack.uri)
+        runCatching {
+            val builder = MediaItem.Builder()
+                .setUri(Uri.parse(currentTrack.uri))
+                .setMediaId(currentTrack.uri)
 
-        externalSubtitleUri?.let { subUriStr ->
-            val subMime = if (subUriStr.lowercase().contains("vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUriStr))
-                .setMimeType(subMime)
-                .setLanguage("ar")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            builder.setSubtitleConfigurations(listOf(subConfig))
-        }
+            externalSubtitleUri?.let { subUriStr ->
+                val subMime = if (subUriStr.lowercase().contains("vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
+                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUriStr))
+                    .setMimeType(subMime)
+                    .setLanguage("ar")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                builder.setSubtitleConfigurations(listOf(subConfig))
+            }
 
-        val resumePos = savedPositionForUri(currentTrack.uri)
-        exoPlayer.setMediaItem(builder.build())
-        if (resumePos > 2_000L) {
-            exoPlayer.seekTo(resumePos)
-            positionMs = resumePos
+            val resumePos = savedPositionForUri(currentTrack.uri)
+            player.setMediaItem(builder.build())
+            if (resumePos > 2_000L) {
+                player.seekTo(resumePos)
+                positionMs = resumePos
+            }
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure { err ->
+            val msg = "تعذر تحميل الفيديو: ${err.localizedMessage ?: err.javaClass.simpleName}"
+            playerError = msg
+            onMessage(msg)
         }
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
     }
 
     // Fullscreen system bars handling
@@ -236,85 +247,95 @@ fun UltimateVideoPlayer(
 
     // Restore orientation and release ExoPlayer on exit
     DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-                if (!playing && currentTrack.uri.isNotBlank()) {
-                    onSavePlaybackPosition(
-                        currentTrack.uri,
-                        exoPlayer.currentPosition.coerceAtLeast(0L),
-                        exoPlayer.duration.coerceAtLeast(0L)
-                    )
-                }
+        val player = exoPlayer
+        if (player == null) {
+            onDispose {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                    if (initialSeekAppliedForUri != currentTrack.uri) {
-                        initialSeekAppliedForUri = currentTrack.uri
-                        val resumePos = savedPositionForUri(currentTrack.uri)
-                        if (resumePos > 2_000L && exoPlayer.currentPosition < 1_000L && (durationMs <= 0L || resumePos < durationMs - 2_000L)) {
-                            exoPlayer.seekTo(resumePos)
-                        }
-                    }
-                } else if (playbackState == Player.STATE_ENDED && currentIndex < playlist.lastIndex) {
-                    onSavePlaybackPosition(currentTrack.uri, 0L, durationMs)
-                    currentIndex++
-                }
-            }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                val aud = mutableListOf<Pair<Int, String>>()
-                val txt = mutableListOf<Pair<Int, String>>()
-                for (group in tracks.groups) {
-                    for (i in 0 until group.length) {
-                        val fmt = group.getTrackFormat(i)
-                        if (group.type == C.TRACK_TYPE_VIDEO && fmt.frameRate > 0f) {
-                            detectedFps = fmt.frameRate
-                        } else if (group.type == C.TRACK_TYPE_AUDIO) {
-                            val label = fmt.label ?: fmt.language ?: "مسار صوتي ${aud.size + 1}"
-                            aud.add(aud.size to label)
-                        } else if (group.type == C.TRACK_TYPE_TEXT) {
-                            val label = fmt.label ?: fmt.language ?: "ترجمة ${txt.size + 1}"
-                            txt.add(txt.size to label)
-                        }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                    if (!playing && currentTrack.uri.isNotBlank()) {
+                        onSavePlaybackPosition(
+                            currentTrack.uri,
+                            player.currentPosition.coerceAtLeast(0L),
+                            player.duration.coerceAtLeast(0L)
+                        )
                     }
                 }
-                audioTracks = aud
-                textTracks = txt
-            }
 
-            override fun onPlayerError(error: PlaybackException) {
-                val msg = "تعذر تشغيل الفيديو: ${error.localizedMessage ?: error.errorCodeName}"
-                playerError = msg
-                onMessage(msg)
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        durationMs = player.duration.coerceAtLeast(0L)
+                        if (initialSeekAppliedForUri != currentTrack.uri) {
+                            initialSeekAppliedForUri = currentTrack.uri
+                            val resumePos = savedPositionForUri(currentTrack.uri)
+                            if (resumePos > 2_000L && player.currentPosition < 1_000L && (durationMs <= 0L || resumePos < durationMs - 2_000L)) {
+                                player.seekTo(resumePos)
+                            }
+                        }
+                    } else if (playbackState == Player.STATE_ENDED && currentIndex < playlist.lastIndex) {
+                        onSavePlaybackPosition(currentTrack.uri, 0L, durationMs)
+                        currentIndex++
+                    }
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    val aud = mutableListOf<Pair<Int, String>>()
+                    val txt = mutableListOf<Pair<Int, String>>()
+                    for (group in tracks.groups) {
+                        for (i in 0 until group.length) {
+                            val fmt = group.getTrackFormat(i)
+                            if (group.type == C.TRACK_TYPE_VIDEO && fmt.frameRate > 0f) {
+                                detectedFps = fmt.frameRate
+                            } else if (group.type == C.TRACK_TYPE_AUDIO) {
+                                val label = fmt.label ?: fmt.language ?: "مسار صوتي ${aud.size + 1}"
+                                aud.add(aud.size to label)
+                            } else if (group.type == C.TRACK_TYPE_TEXT) {
+                                val label = fmt.label ?: fmt.language ?: "ترجمة ${txt.size + 1}"
+                                txt.add(txt.size to label)
+                            }
+                        }
+                    }
+                    audioTracks = aud
+                    textTracks = txt
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val msg = "تعذر تشغيل الفيديو: ${error.localizedMessage ?: error.errorCodeName}"
+                    playerError = msg
+                    onMessage(msg)
+                }
             }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            if (currentTrack.uri.isNotBlank()) {
-                onSavePlaybackPosition(
-                    currentTrack.uri,
-                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                    exoPlayer.duration.coerceAtLeast(0L)
-                )
+            player.addListener(listener)
+            onDispose {
+                if (currentTrack.uri.isNotBlank()) {
+                    runCatching {
+                        onSavePlaybackPosition(
+                            currentTrack.uri,
+                            player.currentPosition.coerceAtLeast(0L),
+                            player.duration.coerceAtLeast(0L)
+                        )
+                    }
+                }
+                runCatching { player.removeListener(listener) }
+                runCatching { player.release() }
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     // Position ticker, periodic persistence & A-B loop check
     LaunchedEffect(exoPlayer, currentTrack.uri, abLoop) {
+        val player = exoPlayer ?: return@LaunchedEffect
         var tick = 0
         while (true) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = player.currentPosition.coerceAtLeast(0L)
             positionMs = pos
-            if (durationMs <= 0L) durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            if (durationMs <= 0L) durationMs = player.duration.coerceAtLeast(0L)
             abLoop.shouldLoopBack(pos)?.let { loopTarget ->
-                exoPlayer.seekTo(loopTarget)
+                player.seekTo(loopTarget)
             }
             tick++
             if (tick % 6 == 0 && isPlaying && currentTrack.uri.isNotBlank()) {
@@ -352,7 +373,7 @@ fun UltimateVideoPlayer(
             durationMs = durationMs,
             onDismiss = { showJumpDialog = false },
             onJump = { target ->
-                exoPlayer.seekTo(target)
+                exoPlayer?.seekTo(target)
                 positionMs = target
                 showJumpDialog = false
             }
@@ -368,7 +389,7 @@ fun UltimateVideoPlayer(
                 onAddBookmark(currentTrack.uri, label.ifBlank { "علامة ${Formatters.formatDurationMs(positionMs)}" }, positionMs)
             },
             onJump = { bm ->
-                exoPlayer.seekTo(bm.positionMs)
+                exoPlayer?.seekTo(bm.positionMs)
                 positionMs = bm.positionMs
                 showBookmarksDialog = false
             },
@@ -393,7 +414,7 @@ fun UltimateVideoPlayer(
                                     selected = selectedAudioTrackIndex == idx,
                                     onClick = {
                                         selectedAudioTrackIndex = idx
-                                        selectTrackByGroupOrder(exoPlayer, C.TRACK_TYPE_AUDIO, idx)
+                                        exoPlayer?.let { selectTrackByGroupOrder(it, C.TRACK_TYPE_AUDIO, idx) }
                                     },
                                     label = { Text(label) }
                                 )
@@ -407,10 +428,12 @@ fun UltimateVideoPlayer(
                             selected = !subtitlesEnabled,
                             onClick = {
                                 subtitlesEnabled = false
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                    .build()
+                                exoPlayer?.let { player ->
+                                    player.trackSelectionParameters = player.trackSelectionParameters
+                                        .buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                        .build()
+                                }
                             },
                             label = { Text("إيقاف الترجمة") }
                         )
@@ -426,11 +449,13 @@ fun UltimateVideoPlayer(
                                     onClick = {
                                         subtitlesEnabled = true
                                         selectedTextTrackIndex = idx
-                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                            .buildUpon()
-                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                            .build()
-                                        selectTrackByGroupOrder(exoPlayer, C.TRACK_TYPE_TEXT, idx)
+                                        exoPlayer?.let { player ->
+                                            player.trackSelectionParameters = player.trackSelectionParameters
+                                                .buildUpon()
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                .build()
+                                            selectTrackByGroupOrder(player, C.TRACK_TYPE_TEXT, idx)
+                                        }
                                     },
                                     label = { Text(label) }
                                 )
@@ -454,7 +479,7 @@ fun UltimateVideoPlayer(
                             selected = playbackSpeed == rate,
                             onClick = {
                                 playbackSpeed = rate
-                                exoPlayer.setPlaybackSpeed(rate)
+                                exoPlayer?.setPlaybackSpeed(rate)
                                 showSpeedDialog = false
                             },
                             label = { Text(Formatters.wrapLtr("${rate}x")) }
@@ -526,30 +551,39 @@ fun UltimateVideoPlayer(
                         } else {
                             volumeLevel = (volumeLevel + delta).coerceIn(0f, 1f)
                             isMuted = volumeLevel <= 0.01f
-                            exoPlayer.volume = volumeLevel
+                            exoPlayer?.volume = volumeLevel
                             gestureHudText = "الصوت: ${(volumeLevel * 100).toInt()}%"
                         }
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            AndroidView(
-                factory = { ctx: Context ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    }
-                },
-                update = { view ->
-                    view.player = exoPlayer
-                    view.resizeMode = resizeMode
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (exoPlayer != null) {
+                AndroidView(
+                    factory = { ctx: Context ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = false
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { view ->
+                        view.player = exoPlayer
+                        view.resizeMode = resizeMode
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = playerError ?: "المشغل غير متاح حالياً",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
 
             gestureHudText?.let { hud ->
                 Surface(
@@ -572,12 +606,12 @@ fun UltimateVideoPlayer(
 
         // Timeline Slider & Exact Time Jump
         Slider(
-            value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+            value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f,
             onValueChange = { fraction ->
                 if (durationMs > 0L) {
                     val target = (fraction * durationMs).toLong()
                     positionMs = target
-                    exoPlayer.seekTo(target)
+                    exoPlayer?.seekTo(target)
                 }
             },
             modifier = Modifier.fillMaxWidth().testTag("player_seek_slider")
@@ -610,13 +644,13 @@ fun UltimateVideoPlayer(
                 Icon(Icons.Default.SkipPrevious, contentDescription = "الفيديو السابق")
             }
             IconButton(
-                onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                onClick = { exoPlayer?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) } },
                 modifier = Modifier.testTag("player_rewind_10")
             ) {
                 Icon(Icons.Default.Replay10, contentDescription = "ترجيع 10 ثوان")
             }
             FilledTonalIconButton(
-                onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                onClick = { exoPlayer?.let { if (it.isPlaying) it.pause() else it.play() } },
                 modifier = Modifier.size(54.dp).testTag("player_play_pause")
             ) {
                 Icon(
@@ -625,7 +659,7 @@ fun UltimateVideoPlayer(
                 )
             }
             IconButton(
-                onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                onClick = { exoPlayer?.let { it.seekTo(it.currentPosition + 10_000L) } },
                 modifier = Modifier.testTag("player_forward_10")
             ) {
                 Icon(Icons.Default.Forward10, contentDescription = "تقديم 10 ثوان")
@@ -732,18 +766,22 @@ fun UltimateVideoPlayer(
                 Text("التحكم الدقيق بالإطارات وحلقة A-B", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
-                        exoPlayer.pause()
-                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
-                        val target = (exoPlayer.currentPosition - frameStepMs).coerceAtLeast(0L)
-                        exoPlayer.seekTo(target)
-                        positionMs = target
+                        exoPlayer?.let { player ->
+                            player.pause()
+                            player.setSeekParameters(SeekParameters.EXACT)
+                            val target = (player.currentPosition - frameStepMs).coerceAtLeast(0L)
+                            player.seekTo(target)
+                            positionMs = target
+                        }
                     }) { Text("إطار -1") }
                     OutlinedButton(onClick = {
-                        exoPlayer.pause()
-                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
-                        val target = exoPlayer.currentPosition + frameStepMs
-                        exoPlayer.seekTo(target)
-                        positionMs = target
+                        exoPlayer?.let { player ->
+                            player.pause()
+                            player.setSeekParameters(SeekParameters.EXACT)
+                            val target = player.currentPosition + frameStepMs
+                            player.seekTo(target)
+                            positionMs = target
+                        }
                     }) { Text("إطار +1") }
                     FilledTonalButton(onClick = {
                         abLoop = abLoop.copy(pointAMs = positionMs)
@@ -778,7 +816,7 @@ fun UltimateVideoPlayer(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     IconButton(onClick = {
                         isMuted = !isMuted
-                        exoPlayer.volume = if (isMuted) 0f else volumeLevel
+                        exoPlayer?.volume = if (isMuted) 0f else volumeLevel
                     }) {
                         Icon(
                             if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -786,18 +824,18 @@ fun UltimateVideoPlayer(
                         )
                     }
                     Slider(
-                        value = if (isMuted) 0f else volumeLevel,
+                        value = (if (isMuted) 0f else volumeLevel).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f,
                         onValueChange = {
                             volumeLevel = it
                             isMuted = it <= 0.01f
-                            exoPlayer.volume = it
+                            exoPlayer?.volume = it
                         },
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Default.BrightnessHigh, contentDescription = "السطوع", modifier = Modifier.size(20.dp))
                     Slider(
-                        value = brightnessLevel,
+                        value = brightnessLevel.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f) ?: 0.7f,
                         onValueChange = {
                             brightnessLevel = it.coerceIn(0.05f, 1f)
                             activity?.window?.let { w ->

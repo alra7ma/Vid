@@ -91,9 +91,12 @@ class AudioProcessor(
 
             muxer.stop()
             AppResult.Success(outputFile)
-        } catch (e: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
             runCatching { outputFile.delete() }
-            AppResult.Error("فشل استخراج أو قص الصوت: ${e.localizedMessage ?: "صيغة غير متوافقة مع M4A"}", e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outputFile.delete() }
+            AppResult.Error("فشل استخراج أو قص الصوت: ${t.localizedMessage ?: "صيغة غير متوافقة مع M4A"}", t)
         } finally {
             runCatching { extractor.release() }
             runCatching { muxer?.release() }

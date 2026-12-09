@@ -240,22 +240,26 @@ fun SmartLinkInboxScreen(
                     }
                     FilledTonalButton(
                         onClick = {
-                            val options = GmsBarcodeScannerOptions.Builder()
-                                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                                .build()
-                            val scanner = GmsBarcodeScanning.getClient(context, options)
-                            scanner.startScan()
-                                .addOnSuccessListener { barcode ->
-                                    val raw = barcode.rawValue
-                                    if (!raw.isNullOrBlank()) {
-                                        viewModel.addQrResultToInbox(raw)
-                                    } else {
-                                        onShowMessage("لم يتم العثور على نص داخل رمز QR.")
+                            runCatching {
+                                val options = GmsBarcodeScannerOptions.Builder()
+                                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                                    .build()
+                                val scanner = GmsBarcodeScanning.getClient(context, options)
+                                scanner.startScan()
+                                    .addOnSuccessListener { barcode ->
+                                        val raw = barcode.rawValue
+                                        if (!raw.isNullOrBlank()) {
+                                            viewModel.addQrResultToInbox(raw)
+                                        } else {
+                                            onShowMessage("لم يتم العثور على نص داخل رمز QR.")
+                                        }
                                     }
-                                }
-                                .addOnFailureListener {
-                                    onShowMessage("خدمة ماسح QR غير متوفرة أو تم الإلغاء.")
-                                }
+                                    .addOnFailureListener {
+                                        onShowMessage("خدمة ماسح QR غير متوفرة أو تم الإلغاء.")
+                                    }
+                            }.onFailure {
+                                onShowMessage("ماسح رمز QR غير متاح على هذا الجهاز.")
+                            }
                         },
                         modifier = Modifier.testTag("inbox_qr_button")
                     ) {
@@ -428,7 +432,8 @@ fun SmartLinkInboxScreen(
                             label = { Text(Formatters.formatRelativeArabic(item.receivedAtMs)) }
                         )
                     }
-                    if (!item.restrictionReason.isNullOrBlank()) {
+                    val restriction = item.restrictionReason
+                    if (!restriction.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -436,7 +441,7 @@ fun SmartLinkInboxScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = item.restrictionReason!!,
+                                text = restriction,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(8.dp)
                             )

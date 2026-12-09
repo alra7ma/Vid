@@ -51,8 +51,8 @@ class AudioFormatExporter(
                 }
                 AudioOutputFormat.MP3 -> {
                     val cap = AudioCapabilityInspector.inspectSupportedFormats()
-                        .first { it.format == AudioOutputFormat.MP3 }
-                    if (!cap.supported) {
+                        .firstOrNull { it.format == AudioOutputFormat.MP3 }
+                    if (cap == null || !cap.supported) {
                         outFile.delete()
                         return@withContext AppResult.Error("مرمّز MP3 غير مدعوم في MediaCodec على هذا الجهاز. اختر M4A أو WAV.")
                     }
@@ -67,8 +67,8 @@ class AudioFormatExporter(
                 }
                 AudioOutputFormat.FLAC -> {
                     val cap = AudioCapabilityInspector.inspectSupportedFormats()
-                        .first { it.format == AudioOutputFormat.FLAC }
-                    if (!cap.supported) {
+                        .firstOrNull { it.format == AudioOutputFormat.FLAC }
+                    if (cap == null || !cap.supported) {
                         outFile.delete()
                         return@withContext AppResult.Error("مرمّز FLAC غير مدعوم في MediaCodec على هذا الجهاز. اختر WAV للحفظ بدون فقد.")
                     }
@@ -82,6 +82,9 @@ class AudioFormatExporter(
                     AppResult.Success(outFile)
                 }
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            runCatching { outFile.delete() }
+            throw ce
         } catch (t: Throwable) {
             runCatching { outFile.delete() }
             AppResult.Error("فشل تصدير الملف الصوتي (${format.labelAr}): ${t.localizedMessage ?: "خطأ"}", t)
@@ -110,6 +113,7 @@ class AudioFormatExporter(
                     targetSampleRate = 44_100
                 )
             }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 return@withContext AppResult.Error("تعذر فك الصوت من الملف ($label): ${err.localizedMessage ?: "صيغة غير مدعومة"}", err)
             }
 
@@ -152,37 +156,44 @@ class AudioFormatExporter(
             var sampleOffset = 0
             var inputDone = false
             var outputDone = false
+            var idleLoops = 0
             val totalShorts = stereoPcm.size
 
-            while (!outputDone) {
+            while (!outputDone && idleLoops < 400) {
+                var progressed = false
                 if (!inputDone) {
                     val inIdx = encoder.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
-                        val inBuf = encoder.getInputBuffer(inIdx)!!
-                        inBuf.clear()
-                        val maxShorts = (inBuf.remaining() / 2).and(1.inv())
-                        val remaining = totalShorts - sampleOffset
-                        if (remaining <= 0) {
-                            val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                            encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            val count = minOf(maxShorts, remaining)
-                            val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                            val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
-                            for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
-                            sampleOffset += count
-                            encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                        val inBuf = encoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            progressed = true
+                            inBuf.clear()
+                            val maxShorts = (inBuf.remaining() / 2).and(1.inv())
+                            val remaining = totalShorts - sampleOffset
+                            if (remaining <= 0) {
+                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                val count = minOf(maxShorts, remaining)
+                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
+                                for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
+                                sampleOffset += count
+                                encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                            }
                         }
                     }
                 }
 
                 val outIdx = encoder.dequeueOutputBuffer(info, 10_000)
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    progressed = true
                     trackIndex = muxer.addTrack(encoder.outputFormat)
                     muxer.start()
                     muxerStarted = true
                 } else if (outIdx >= 0) {
+                    progressed = true
                     val outBuf = encoder.getOutputBuffer(outIdx)
                     if (outBuf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && muxerStarted) {
                         outBuf.position(info.offset)
@@ -194,6 +205,7 @@ class AudioFormatExporter(
                         outputDone = true
                     }
                 }
+                if (progressed) idleLoops = 0 else idleLoops++
             }
             if (muxerStarted) muxer.stop()
         } finally {
@@ -224,32 +236,38 @@ class AudioFormatExporter(
                 var sampleOffset = 0
                 var inputDone = false
                 var outputDone = false
+                var idleLoops = 0
                 val totalShorts = stereoPcm.size
 
-                while (!outputDone) {
+                while (!outputDone && idleLoops < 400) {
+                    var progressed = false
                     if (!inputDone) {
                         val inIdx = encoder.dequeueInputBuffer(10_000)
                         if (inIdx >= 0) {
-                            val inBuf = encoder.getInputBuffer(inIdx)!!
-                            inBuf.clear()
-                            val maxShorts = (inBuf.remaining() / 2).and(1.inv())
-                            val remaining = totalShorts - sampleOffset
-                            if (remaining <= 0) {
-                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                                encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                val count = minOf(maxShorts, remaining)
-                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                                val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
-                                for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
-                                sampleOffset += count
-                                encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                            val inBuf = encoder.getInputBuffer(inIdx)
+                            if (inBuf != null) {
+                                progressed = true
+                                inBuf.clear()
+                                val maxShorts = (inBuf.remaining() / 2).and(1.inv())
+                                val remaining = totalShorts - sampleOffset
+                                if (remaining <= 0) {
+                                    val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                    encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    val count = minOf(maxShorts, remaining)
+                                    val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                    val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
+                                    for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
+                                    sampleOffset += count
+                                    encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                                }
                             }
                         }
                     }
                     val outIdx = encoder.dequeueOutputBuffer(info, 10_000)
                     if (outIdx >= 0) {
+                        progressed = true
                         val outBuf = encoder.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             val packet = ByteArray(info.size)
@@ -261,6 +279,7 @@ class AudioFormatExporter(
                         encoder.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                     }
+                    if (progressed) idleLoops = 0 else idleLoops++
                 }
             } finally {
                 runCatching { encoder.stop() }
@@ -289,32 +308,38 @@ class AudioFormatExporter(
                 var sampleOffset = 0
                 var inputDone = false
                 var outputDone = false
+                var idleLoops = 0
                 val totalShorts = stereoPcm.size
 
-                while (!outputDone) {
+                while (!outputDone && idleLoops < 400) {
+                    var progressed = false
                     if (!inputDone) {
                         val inIdx = encoder.dequeueInputBuffer(10_000)
                         if (inIdx >= 0) {
-                            val inBuf = encoder.getInputBuffer(inIdx)!!
-                            inBuf.clear()
-                            val maxShorts = (inBuf.remaining() / 2).and(1.inv())
-                            val remaining = totalShorts - sampleOffset
-                            if (remaining <= 0) {
-                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                                encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                val count = minOf(maxShorts, remaining)
-                                val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
-                                val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
-                                for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
-                                sampleOffset += count
-                                encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                            val inBuf = encoder.getInputBuffer(inIdx)
+                            if (inBuf != null) {
+                                progressed = true
+                                inBuf.clear()
+                                val maxShorts = (inBuf.remaining() / 2).and(1.inv())
+                                val remaining = totalShorts - sampleOffset
+                                if (remaining <= 0) {
+                                    val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                    encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    val count = minOf(maxShorts, remaining)
+                                    val ptsUs = (sampleOffset / 2L) * 1_000_000L / sampleRate
+                                    val bb = inBuf.order(ByteOrder.LITTLE_ENDIAN)
+                                    for (i in 0 until count) bb.putShort(stereoPcm[sampleOffset + i])
+                                    sampleOffset += count
+                                    encoder.queueInputBuffer(inIdx, 0, count * 2, ptsUs, 0)
+                                }
                             }
                         }
                     }
                     val outIdx = encoder.dequeueOutputBuffer(info, 10_000)
                     if (outIdx >= 0) {
+                        progressed = true
                         val outBuf = encoder.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             val packet = ByteArray(info.size)
@@ -325,6 +350,7 @@ class AudioFormatExporter(
                         encoder.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                     }
+                    if (progressed) idleLoops = 0 else idleLoops++
                 }
             } finally {
                 runCatching { encoder.stop() }

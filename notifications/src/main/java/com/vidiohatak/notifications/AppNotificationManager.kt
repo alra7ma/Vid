@@ -11,8 +11,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.vidiohatak.domain.AppNotificationRecord
 import com.vidiohatak.domain.NotificationRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -20,10 +22,12 @@ class AppNotificationManager(
     private val context: Context,
     private val repository: NotificationRepository
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
 
     init {
-        createChannels()
+        runCatching { createChannels() }
     }
 
     private fun createChannels() {
@@ -67,14 +71,16 @@ class AppNotificationManager(
         notificationId: Int = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
     ) {
         scope.launch {
-            repository.addNotification(
-                AppNotificationRecord(
-                    id = UUID.randomUUID().toString(),
-                    title = title,
-                    message = message,
-                    category = category
+            runCatching {
+                repository.addNotification(
+                    AppNotificationRecord(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        message = message,
+                        category = category
+                    )
                 )
-            )
+            }
         }
 
         if (!hasNotificationPermission()) return

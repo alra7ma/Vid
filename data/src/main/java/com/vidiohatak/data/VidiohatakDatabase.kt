@@ -201,6 +201,7 @@ abstract class VidiohatakDatabase : RoomDatabase() {
                     VidiohatakDatabase::class.java,
                     "vidiohatak_core.db"
                 ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { INSTANCE = it }
             }

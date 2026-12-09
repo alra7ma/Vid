@@ -103,65 +103,66 @@ class VideoBatchCutProcessor(
         outFile: File,
         onSegmentProgress: (Float) -> Unit
     ): AppResult<File> = withContext(Dispatchers.Main) {
-        val mediaItem = MediaItem.Builder()
-            .setUri(sourceUri)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(startMs.coerceAtLeast(0L))
-                    .setEndPositionMs(endMs.coerceAtLeast(startMs + 250L))
-                    .build()
-            )
-            .build()
-
-        val edited = EditedMediaItem.Builder(mediaItem).build()
-        val sequence = EditedMediaItemSequence.Builder(listOf(edited)).build()
-        val composition = Composition.Builder(listOf(sequence)).build()
-
         var finished = false
         val resultHolder = arrayOfNulls<AppResult<File>>(1)
-
-        val transformer = Transformer.Builder(context)
-            .setLooper(Looper.getMainLooper())
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finished = true
-                    resultHolder[0] = AppResult.Success(outFile)
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    finished = true
-                    runCatching { outFile.delete() }
-                    resultHolder[0] = AppResult.Error(
-                        exportException.localizedMessage ?: "تعذر معالجة المقطع",
-                        exportException
-                    )
-                }
-            })
-            .build()
-
-        transformer.start(composition, outFile.absolutePath)
-        val progressHolder = ProgressHolder()
+        var transformer: Transformer? = null
 
         try {
+            val mediaItem = MediaItem.Builder()
+                .setUri(sourceUri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(startMs.coerceAtLeast(0L))
+                        .setEndPositionMs(endMs.coerceAtLeast(startMs + 250L))
+                        .build()
+                )
+                .build()
+
+            val edited = EditedMediaItem.Builder(mediaItem).build()
+            val sequence = EditedMediaItemSequence.Builder(listOf(edited)).build()
+            val composition = Composition.Builder(listOf(sequence)).build()
+
+            val created = Transformer.Builder(context)
+                .setLooper(Looper.getMainLooper())
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        finished = true
+                        resultHolder[0] = AppResult.Success(outFile)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        finished = true
+                        runCatching { outFile.delete() }
+                        resultHolder[0] = AppResult.Error(
+                            exportException.localizedMessage ?: "تعذر معالجة المقطع",
+                            exportException
+                        )
+                    }
+                })
+                .build()
+            transformer = created
+            created.start(composition, outFile.absolutePath)
+            val progressHolder = ProgressHolder()
+
             while (!finished && isActive) {
-                val state = transformer.getProgress(progressHolder)
+                val state = created.getProgress(progressHolder)
                 if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
                     onSegmentProgress((progressHolder.progress / 100f).coerceIn(0f, 1f))
                 }
                 delay(120L)
             }
             if (!isActive && !finished) {
-                transformer.cancel()
+                runCatching { created.cancel() }
                 runCatching { outFile.delete() }
                 return@withContext AppResult.Error("تم إلغاء المعالجة")
             }
             resultHolder[0] ?: AppResult.Error("تعذر إتمام تصدير المقطع")
         } catch (t: Throwable) {
-            runCatching { transformer.cancel() }
+            runCatching { transformer?.cancel() }
             runCatching { outFile.delete() }
             AppResult.Error(t.localizedMessage ?: "خطأ في تقسيم الفيديو", t)
         }

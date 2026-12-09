@@ -3,6 +3,7 @@ package com.vidiohatak.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -15,6 +16,7 @@ import com.vidiohatak.domain.PreferencesRepository
 import com.vidiohatak.domain.ThemeMode
 import com.vidiohatak.domain.UserPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 private val Context.vidiohatakDataStore by preferencesDataStore(name = "vidiohatak_settings")
@@ -42,7 +44,9 @@ class DataStorePreferencesRepository(
         val DL_MAX_RETRIES = intPreferencesKey("dl_max_retries")
     }
 
-    override val preferences: Flow<UserPreferences> = context.vidiohatakDataStore.data.map { prefs ->
+    override val preferences: Flow<UserPreferences> = context.vidiohatakDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { prefs ->
         val theme = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.DARK
         val palette = prefs[Keys.PALETTE_ID]?.let { runCatching { ColorPaletteId.valueOf(it) }.getOrNull() }

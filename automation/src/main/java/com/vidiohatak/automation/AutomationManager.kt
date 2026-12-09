@@ -10,6 +10,7 @@ import com.vidiohatak.domain.AutomationRepository
 import com.vidiohatak.domain.AutomationRule
 import com.vidiohatak.notifications.AppNotificationManager
 import com.vidiohatak.storage.StorageWorkspaceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -17,6 +18,11 @@ object AutomationDependencies {
     lateinit var storageManager: StorageWorkspaceManager
     lateinit var automationRepository: AutomationRepository
     lateinit var notificationManager: AppNotificationManager
+
+    fun isInitialized(): Boolean =
+        ::storageManager.isInitialized &&
+            ::automationRepository.isInitialized &&
+            ::notificationManager.isInitialized
 }
 
 class AutoCleanupWorker(
@@ -25,17 +31,26 @@ class AutoCleanupWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val freed = AutomationDependencies.storageManager.clearOldTempFiles(olderThanMs = 24L * 3600L * 1000L)
-        AutomationDependencies.automationRepository.markExecuted("rule_temp_cleanup", System.currentTimeMillis())
-        if (freed > 0L) {
-            AutomationDependencies.notificationManager.postNotification(
-                title = "تنظيف تلقائي للمساحة",
-                message = "تم تحرير مساحة من الملفات المؤقتة بنجاح",
-                channelId = AppNotificationManager.CHANNEL_AUTOMATION,
-                category = "الأتمتة"
-            )
+        if (!AutomationDependencies.isInitialized()) return Result.failure()
+        return try {
+            val freed = AutomationDependencies.storageManager.clearOldTempFiles(olderThanMs = 24L * 3600L * 1000L)
+            AutomationDependencies.automationRepository.markExecuted("rule_temp_cleanup", System.currentTimeMillis())
+            if (freed > 0L) {
+                runCatching {
+                    AutomationDependencies.notificationManager.postNotification(
+                        title = "تنظيف تلقائي للمساحة",
+                        message = "تم تحرير مساحة من الملفات المؤقتة بنجاح",
+                        channelId = AppNotificationManager.CHANNEL_AUTOMATION,
+                        category = "الأتمتة"
+                    )
+                }
+            }
+            Result.success()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.failure()
         }
-        return Result.success()
     }
 }
 
@@ -75,15 +90,17 @@ class AutomationManager(
     suspend fun setRuleEnabled(ruleId: String, enabled: Boolean) {
         repository.toggleRule(ruleId, enabled)
         if (ruleId == "rule_temp_cleanup") {
-            if (enabled) {
-                val request = PeriodicWorkRequestBuilder<AutoCleanupWorker>(24, TimeUnit.HOURS).build()
-                workManager.enqueueUniquePeriodicWork(
-                    "vidiohatak_auto_cleanup",
-                    ExistingPeriodicWorkPolicy.UPDATE,
-                    request
-                )
-            } else {
-                workManager.cancelUniqueWork("vidiohatak_auto_cleanup")
+            runCatching {
+                if (enabled) {
+                    val request = PeriodicWorkRequestBuilder<AutoCleanupWorker>(24, TimeUnit.HOURS).build()
+                    workManager.enqueueUniquePeriodicWork(
+                        "vidiohatak_auto_cleanup",
+                        ExistingPeriodicWorkPolicy.UPDATE,
+                        request
+                    )
+                } else {
+                    workManager.cancelUniqueWork("vidiohatak_auto_cleanup")
+                }
             }
         }
     }

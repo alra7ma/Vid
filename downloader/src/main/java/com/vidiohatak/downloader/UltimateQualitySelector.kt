@@ -54,7 +54,7 @@ object UltimateQualitySelector {
                 )
             }
             QualityPreset.DATA_SAVER -> {
-                val lowCap = options.filter { it.height != null && it.height!! <= 480 }
+                val lowCap = options.filter { it.height?.let { h -> h <= 480 } == true }
                 if (lowCap.isNotEmpty()) {
                     lowCap.maxWithOrNull(
                         compareBy<MediaQualityOption> { it.height ?: 0 }

@@ -234,9 +234,11 @@ class VideoStudioEngine(
 
     private fun stereoNormalizationProcessor(): ChannelMixingAudioProcessor {
         return ChannelMixingAudioProcessor().apply {
-            // Normalize mono (1->2) and stereo (2->2) inputs safely across merged clips
-            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 2))
-            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2))
+            for (inChannels in 1..8) {
+                runCatching {
+                    putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(inChannels, 2))
+                }
+            }
         }
     }
 
@@ -260,49 +262,50 @@ class VideoStudioEngine(
         var finished = false
         val resultHolder = arrayOfNulls<AppResult<File>>(1)
 
-        val transformer = Transformer.Builder(context)
-            .setLooper(Looper.getMainLooper())
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finished = true
-                    resultHolder[0] = AppResult.Success(outFile)
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    finished = true
-                    runCatching { outFile.delete() }
-                    resultHolder[0] = AppResult.Error(
-                        exportException.localizedMessage ?: "فشل تصدير الفيديو النهائي",
-                        exportException
-                    )
-                }
-            })
-            .build()
-
-        transformer.start(composition, outFile.absolutePath)
-        val holder = ProgressHolder()
-
+        var transformer: Transformer? = null
         try {
+            val created = Transformer.Builder(context)
+                .setLooper(Looper.getMainLooper())
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        finished = true
+                        resultHolder[0] = AppResult.Success(outFile)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        finished = true
+                        runCatching { outFile.delete() }
+                        resultHolder[0] = AppResult.Error(
+                            exportException.localizedMessage ?: "فشل تصدير الفيديو النهائي",
+                            exportException
+                        )
+                    }
+                })
+                .build()
+            transformer = created
+            created.start(composition, outFile.absolutePath)
+            val holder = ProgressHolder()
+
             while (!finished && isActive) {
-                val state = transformer.getProgress(holder)
+                val state = created.getProgress(holder)
                 if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
                     onProgress((holder.progress / 100f).coerceIn(0f, 0.99f))
                 }
                 delay(140L)
             }
             if (!isActive && !finished) {
-                transformer.cancel()
+                runCatching { created.cancel() }
                 runCatching { outFile.delete() }
                 return@withContext AppResult.Error("تم إلغاء تصدير الفيديو.")
             }
             onProgress(1f)
             resultHolder[0] ?: AppResult.Error("تعذر إكمال التصدير")
         } catch (t: Throwable) {
-            runCatching { transformer.cancel() }
+            runCatching { transformer?.cancel() }
             runCatching { outFile.delete() }
             AppResult.Error("حدث خطأ أثناء التصدير: ${t.localizedMessage ?: "خطأ"}", t)
         }

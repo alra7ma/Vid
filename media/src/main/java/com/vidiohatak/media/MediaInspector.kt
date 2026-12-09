@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import com.vidiohatak.core.AppResult
 import com.vidiohatak.domain.MediaInspectionReport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,7 +37,11 @@ class MediaInspector(private val context: Context) {
                     if (mime.startsWith("video/") && videoMime == null) {
                         videoMime = mime
                         if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                            frameRate = format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat()
+                            frameRate = runCatching {
+                                format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat()
+                            }.getOrElse {
+                                runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }.getOrNull()
+                            }
                         }
                     } else if (mime.startsWith("audio/") && audioMime == null) {
                         audioMime = mime
@@ -58,8 +63,10 @@ class MediaInspector(private val context: Context) {
                     hardwareVideoEncoders = codecs.second
                 )
             )
-        } catch (e: Exception) {
-            AppResult.Error("تعذر فحص ملف الوسائط: ${e.localizedMessage ?: "صيغة غير مدعومة"}", e)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppResult.Error("تعذر فحص ملف الوسائط: ${t.localizedMessage ?: "صيغة غير مدعومة"}", t)
         } finally {
             runCatching { retriever.release() }
             runCatching { extractor.release() }
@@ -67,20 +74,22 @@ class MediaInspector(private val context: Context) {
     }
 
     fun inspectHardwareCodecs(): Pair<List<String>, List<String>> {
-        val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        val decoders = mutableListOf<String>()
-        val encoders = mutableListOf<String>()
-        for (info in codecList.codecInfos) {
-            val isHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                info.isHardwareAccelerated
-            } else {
-                !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+        return runCatching {
+            val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val decoders = mutableListOf<String>()
+            val encoders = mutableListOf<String>()
+            for (info in codecList.codecInfos) {
+                val isHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    info.isHardwareAccelerated
+                } else {
+                    !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+                }
+                if (!isHardware) continue
+                val hasVideo = info.supportedTypes.any { it.startsWith("video/") }
+                if (!hasVideo) continue
+                if (info.isEncoder) encoders.add(info.name) else decoders.add(info.name)
             }
-            if (!isHardware) continue
-            val hasVideo = info.supportedTypes.any { it.startsWith("video/") }
-            if (!hasVideo) continue
-            if (info.isEncoder) encoders.add(info.name) else decoders.add(info.name)
-        }
-        return decoders.distinct().take(6) to encoders.distinct().take(6)
+            decoders.distinct().take(6) to encoders.distinct().take(6)
+        }.getOrDefault(emptyList<String>() to emptyList())
     }
 }

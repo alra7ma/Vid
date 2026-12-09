@@ -108,18 +108,21 @@ private fun loadThumbnailBitmap(context: Context, media: MediaItem): Bitmap? {
         if (fast != null) return fast
     }
 
+    val path = media.filePath
+    val localFileExists = !path.isNullOrBlank() && File(path).exists()
+
     return when (media.mediaType) {
         MediaType.IMAGE -> runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            if (!media.filePath.isNullOrBlank() && File(media.filePath!!).exists()) {
-                BitmapFactory.decodeFile(media.filePath, bounds)
+            if (localFileExists && path != null) {
+                BitmapFactory.decodeFile(path, bounds)
             } else {
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             }
             val sample = calculateSampleSize(bounds.outWidth, bounds.outHeight, 280, 280)
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            if (!media.filePath.isNullOrBlank() && File(media.filePath!!).exists()) {
-                BitmapFactory.decodeFile(media.filePath, opts)
+            if (localFileExists && path != null) {
+                BitmapFactory.decodeFile(path, opts)
             } else {
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
             }
@@ -128,8 +131,8 @@ private fun loadThumbnailBitmap(context: Context, media: MediaItem): Bitmap? {
         MediaType.VIDEO -> {
             val retriever = MediaMetadataRetriever()
             try {
-                if (!media.filePath.isNullOrBlank() && File(media.filePath!!).exists()) {
-                    retriever.setDataSource(media.filePath)
+                if (localFileExists && path != null) {
+                    retriever.setDataSource(path)
                 } else {
                     retriever.setDataSource(context, uri)
                 }
@@ -145,8 +148,8 @@ private fun loadThumbnailBitmap(context: Context, media: MediaItem): Bitmap? {
         MediaType.AUDIO -> {
             val retriever = MediaMetadataRetriever()
             try {
-                if (!media.filePath.isNullOrBlank() && File(media.filePath!!).exists()) {
-                    retriever.setDataSource(media.filePath)
+                if (localFileExists && path != null) {
+                    retriever.setDataSource(path)
                 } else {
                     retriever.setDataSource(context, uri)
                 }

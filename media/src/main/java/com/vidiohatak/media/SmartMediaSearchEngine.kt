@@ -72,13 +72,13 @@ object SmartMediaSearchEngine {
             }
 
             // 7. Size range filter
-            if (query.minSizeBytes != null && item.media.sizeBytes < query.minSizeBytes!!) return@filter false
-            if (query.maxSizeBytes != null && item.media.sizeBytes > query.maxSizeBytes!!) return@filter false
+            query.minSizeBytes?.let { minS -> if (item.media.sizeBytes < minS) return@filter false }
+            query.maxSizeBytes?.let { maxS -> if (item.media.sizeBytes > maxS) return@filter false }
 
             // 8. Duration range filter
             val dur = item.effectiveDurationMs
-            if (query.minDurationMs != null && dur < query.minDurationMs!!) return@filter false
-            if (query.maxDurationMs != null && dur > query.maxDurationMs!!) return@filter false
+            query.minDurationMs?.let { minD -> if (dur < minD) return@filter false }
+            query.maxDurationMs?.let { maxD -> if (dur > maxD) return@filter false }
 
             // 9. Quality filter
             val matchesQuality = when (query.qualityFilter) {

@@ -122,8 +122,9 @@ object StudioOverlayBuilder {
         if (activeTexts.isEmpty() && !activeWatermark) {
             return null
         }
-        val watermarkBitmap = if (activeWatermark && watermark.kind == WatermarkKind.IMAGE && !watermark.imageUri.isNullOrBlank()) {
-            loadScaledWatermarkBitmap(context, watermark.imageUri!!, (canvasWidth * 0.45f).roundToInt().coerceIn(120, 512))
+        val watermarkUri = watermark.imageUri
+        val watermarkBitmap = if (activeWatermark && watermark.kind == WatermarkKind.IMAGE && !watermarkUri.isNullOrBlank()) {
+            loadScaledWatermarkBitmap(context, watermarkUri, (canvasWidth * 0.45f).roundToInt().coerceIn(120, 512))
         } else {
             null
         }
@@ -181,20 +182,23 @@ private class StudioCanvasOverlay(
         if (bucket == lastBucketTimeMs) return bitmap
         lastBucketTimeMs = bucket
 
-        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-        val scaleReference = minOf(canvasWidth, canvasHeight) / 720f
+        runCatching {
+            canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+            val scaleReference = minOf(canvasWidth, canvasHeight) / 720f
 
-        for (item in textOverlays) {
-            val frame = OverlayAnimationMath.evaluate(item, timeMs, canvasHeight) ?: continue
-            if (frame.alpha <= 0.01f) continue
-            drawTextOverlay(item, frame, scaleReference)
-        }
+            for (item in textOverlays) {
+                val frame = OverlayAnimationMath.evaluate(item, timeMs, canvasHeight) ?: continue
+                if (frame.alpha <= 0.01f) continue
+                drawTextOverlay(item, frame, scaleReference)
+            }
 
-        if (watermark.enabled) {
-            val inStart = timeMs >= watermark.startMs
-            val inEnd = watermark.endMs == null || timeMs <= watermark.endMs!!
-            if (inStart && inEnd) {
-                drawWatermark(scaleReference)
+            if (watermark.enabled) {
+                val endMs = watermark.endMs
+                val inStart = timeMs >= watermark.startMs
+                val inEnd = endMs == null || timeMs <= endMs
+                if (inStart && inEnd) {
+                    drawWatermark(scaleReference)
+                }
             }
         }
         return bitmap
@@ -309,7 +313,7 @@ private class StudioCanvasOverlay(
                 canvas.restore()
             }
             WatermarkKind.IMAGE -> {
-                val bmp = watermarkBitmap ?: return
+                val bmp = watermarkBitmap?.takeUnless { it.isRecycled } ?: return
                 val targetW = (canvasWidth * watermark.scaleFraction.coerceIn(0.06f, 0.5f))
                 val aspect = bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat()
                 val targetH = targetW * aspect

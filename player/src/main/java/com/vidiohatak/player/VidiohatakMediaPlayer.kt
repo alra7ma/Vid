@@ -74,19 +74,36 @@ fun VidiohatakMediaPlayer(
     var speed by remember { mutableFloatStateOf(1.0f) }
     var playerError by remember { mutableStateOf<String?>(null) }
 
-    val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build()
+    val exoPlayer: ExoPlayer? = remember(context) {
+        runCatching { ExoPlayer.Builder(context).build() }
+            .onFailure {
+                val msg = "تعذر تهيئة المشغل على هذا الجهاز"
+                playerError = msg
+                onError(msg)
+            }
+            .getOrNull()
     }
 
-    LaunchedEffect(mediaUri) {
+    LaunchedEffect(mediaUri, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
         playerError = null
-        val item = MediaItem.fromUri(Uri.parse(mediaUri))
-        exoPlayer.setMediaItem(item)
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        runCatching {
+            val item = MediaItem.fromUri(Uri.parse(mediaUri))
+            player.setMediaItem(item)
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure { err ->
+            val msg = "تعذر تحميل الملف: ${err.localizedMessage ?: "غير مدعوم"}"
+            playerError = msg
+            onError(msg)
+        }
     }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer
+        if (player == null) {
+            return@DisposableEffect onDispose {}
+        }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -94,7 +111,7 @@ fun VidiohatakMediaPlayer(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    durationMs = player.duration.coerceAtLeast(0L)
                 }
             }
 
@@ -104,25 +121,26 @@ fun VidiohatakMediaPlayer(
                 onError(msg)
             }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
     LaunchedEffect(isPlaying, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
         while (true) {
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(positionMs)
             if (durationMs <= 0L) {
-                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
             }
             delay(350L)
         }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!isAudioOnly) {
+        if (!isAudioOnly && exoPlayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,13 +203,17 @@ fun VidiohatakMediaPlayer(
 
         Spacer(Modifier.height(12.dp))
 
+        val sliderProgress = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        } else 0f
+
         Slider(
-            value = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f,
+            value = sliderProgress,
             onValueChange = { fraction ->
                 if (durationMs > 0L) {
-                    val target = (fraction * durationMs).toLong()
+                    val target = (fraction.coerceIn(0f, 1f) * durationMs).toLong()
                     positionMs = target
-                    exoPlayer.seekTo(target)
+                    runCatching { exoPlayer?.seekTo(target) }
                 }
             },
             modifier = Modifier
@@ -221,7 +243,11 @@ fun VidiohatakMediaPlayer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                onClick = {
+                    exoPlayer?.let { p ->
+                        runCatching { p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                    }
+                },
                 modifier = Modifier.testTag("player_rewind_10")
             ) {
                 Icon(Icons.Default.Replay10, contentDescription = "ترجيع 10 ثوان")
@@ -229,7 +255,9 @@ fun VidiohatakMediaPlayer(
 
             FilledTonalIconButton(
                 onClick = {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    exoPlayer?.let { p ->
+                        runCatching { if (p.isPlaying) p.pause() else p.play() }
+                    }
                 },
                 modifier = Modifier.testTag("player_play_pause")
             ) {
@@ -240,7 +268,11 @@ fun VidiohatakMediaPlayer(
             }
 
             IconButton(
-                onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                onClick = {
+                    exoPlayer?.let { p ->
+                        runCatching { p.seekTo(p.currentPosition + 10_000L) }
+                    }
+                },
                 modifier = Modifier.testTag("player_forward_10")
             ) {
                 Icon(Icons.Default.Forward10, contentDescription = "تقديم 10 ثوان")
@@ -249,7 +281,7 @@ fun VidiohatakMediaPlayer(
             IconButton(
                 onClick = {
                     isMuted = !isMuted
-                    exoPlayer.volume = if (isMuted) 0f else 1f
+                    runCatching { exoPlayer?.volume = if (isMuted) 0f else 1f }
                 },
                 modifier = Modifier.testTag("player_mute")
             ) {
@@ -273,7 +305,7 @@ fun VidiohatakMediaPlayer(
                     selected = speed == rate,
                     onClick = {
                         speed = rate
-                        exoPlayer.setPlaybackSpeed(rate)
+                        runCatching { exoPlayer?.setPlaybackSpeed(rate) }
                     },
                     label = { Text(Formatters.wrapLtr("${rate}x")) }
                 )

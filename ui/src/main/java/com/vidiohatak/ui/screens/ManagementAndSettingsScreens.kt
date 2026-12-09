@@ -420,7 +420,7 @@ fun SettingsScreen(
             SectionCard(title = "حجم الخط وإمكانية الوصول", icon = Icons.Default.Tune) {
                 Text("مقياس الخط الحالي: ${Formatters.wrapLtr("${(prefs.fontScale * 100).toInt()}%")}")
                 Slider(
-                    value = prefs.fontScale,
+                    value = prefs.fontScale.takeIf { it.isFinite() }?.coerceIn(0.85f, 1.35f) ?: 1.0f,
                     onValueChange = settingsViewModel::setFontScale,
                     valueRange = 0.85f..1.35f,
                     modifier = Modifier.testTag("font_scale_slider")

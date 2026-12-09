@@ -9,9 +9,11 @@ import android.net.Uri
 import com.vidiohatak.domain.AudioFormatCapability
 import com.vidiohatak.domain.AudioOutputFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.ByteOrder
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 data class DecodedPcmAudio(
@@ -113,9 +115,18 @@ object AudioCapabilityInspector {
             require(trackIndex >= 0 && inputFormat != null) { "الملف لا يحتوي على مسار صوتي" }
 
             extractor.selectTrack(trackIndex)
-            val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
-            var srcSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var srcChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("تنسيق المسار الصوتي غير معروف")
+            var srcSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8_000, 192_000)
+            } else {
+                targetSampleRate
+            }
+            var srcChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+            } else {
+                2
+            }
 
             if (trimStartMs > 0L) {
                 extractor.seekTo(trimStartMs * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
@@ -126,25 +137,33 @@ object AudioCapabilityInspector {
             codec.start()
 
             val pcmOut = ByteArrayOutputStream(256 * 1024)
+            val maxPcmBytes = 96 * 1024 * 1024
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var idleLoops = 0
             val startUs = trimStartMs * 1000L
             val endUs = trimEndMs?.times(1000L)
 
-            while (!outputDone) {
+            while (!outputDone && idleLoops < 400) {
+                coroutineContext.ensureActive()
+                var madeProgress = false
+
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        val pts = extractor.sampleTime
-                        if (sampleSize < 0 || (endUs != null && pts > endUs + 50_000L)) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
-                            extractor.advance()
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            val pts = extractor.sampleTime
+                            if (sampleSize < 0 || (endUs != null && pts > endUs + 50_000L)) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                                extractor.advance()
+                            }
+                            madeProgress = true
                         }
                     }
                 }
@@ -153,11 +172,12 @@ object AudioCapabilityInspector {
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val outFmt = codec.outputFormat
                     if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                        srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8_000, 192_000)
                     }
                     if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                     }
+                    madeProgress = true
                 } else if (outIdx >= 0) {
                     val outBuf = codec.getOutputBuffer(outIdx)
                     if (outBuf != null && info.size > 0) {
@@ -165,17 +185,24 @@ object AudioCapabilityInspector {
                         val withinStart = pts >= startUs - 20_000L
                         val withinEnd = endUs == null || pts <= endUs
                         if (withinStart && withinEnd) {
-                            val chunk = ByteArray(info.size)
-                            outBuf.position(info.offset)
-                            outBuf.get(chunk)
-                            pcmOut.write(chunk)
+                            if (pcmOut.size() + info.size <= maxPcmBytes) {
+                                val chunk = ByteArray(info.size)
+                                outBuf.position(info.offset)
+                                outBuf.get(chunk)
+                                pcmOut.write(chunk)
+                            } else {
+                                outputDone = true
+                            }
                         }
                     }
                     codec.releaseOutputBuffer(outIdx, false)
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         outputDone = true
                     }
+                    madeProgress = true
                 }
+
+                if (madeProgress) idleLoops = 0 else idleLoops++
             }
 
             val rawBytes = pcmOut.toByteArray()

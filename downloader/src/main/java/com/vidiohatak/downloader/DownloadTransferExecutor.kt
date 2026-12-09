@@ -35,62 +35,66 @@ class DownloadTransferExecutor(
         schedulerConfig: DownloadSchedulerConfig,
         isStoppedCheck: () -> Boolean
     ): TransferOutcome = withContext(Dispatchers.IO) {
-        val initialTask = downloadRepository.getDownloadById(taskId)
-            ?: return@withContext TransferOutcome.Failed("لم يتم العثور على مهمة التنزيل.", null, true)
-
-        if (initialTask.status == DownloadStatus.CANCELLED) {
-            return@withContext TransferOutcome.Cancelled
-        }
-
-        val destPath = initialTask.destinationPath
-            ?: return@withContext TransferOutcome.Failed("مسار الحفظ غير محدد.", null, true)
-        val destFile = File(destPath)
-        destFile.parentFile?.mkdirs()
-        tempDir.mkdirs()
-
-        val partFile = initialTask.tempFilePath?.let { File(it) }
-            ?: File(tempDir, "${initialTask.id}.vhpart")
-        partFile.parentFile?.mkdirs()
-
-        // Verify device storage headroom before starting transfer
-        val minRequiredHeadroom = schedulerConfig.minFreeStorageMb.toLong() * 1024L * 1024L
-        val remainingEstimate = if (initialTask.totalBytes > 0L) {
-            (initialTask.totalBytes - partFile.length()).coerceAtLeast(0L)
-        } else 0L
-        val freeBytes = availableFreeBytesProvider()
-        if (freeBytes > 0L && freeBytes < (minRequiredHeadroom + remainingEstimate)) {
-            val msg = "المساحة التخزينية المتاحة غير كافية (المطلوب هامش ${schedulerConfig.minFreeStorageMb} MB على الأقل)."
-            recordError(initialTask, msg, null, initialTask.retryCount, isPermanent = true)
-            downloadRepository.markFailed(taskId, msg)
-            return@withContext TransferOutcome.Failed(msg, null, true)
-        }
-
-        downloadRepository.upsertDownload(
-            initialTask.copy(
-                status = DownloadStatus.DOWNLOADING,
-                tempFilePath = partFile.absolutePath,
-                errorMessage = null,
-                updatedAtMs = System.currentTimeMillis()
-            )
-        )
-
-        val isHls = initialTask.mimeType.contains("mpegurl", ignoreCase = true) ||
-            initialTask.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
-
+        var initialTask: DownloadTask? = null
+        var partFile: File? = null
         return@withContext try {
+            val loadedTask = downloadRepository.getDownloadById(taskId)
+                ?: return@withContext TransferOutcome.Failed("لم يتم العثور على مهمة التنزيل.", null, true)
+            initialTask = loadedTask
+
+            if (loadedTask.status == DownloadStatus.CANCELLED) {
+                return@withContext TransferOutcome.Cancelled
+            }
+
+            val destPath = loadedTask.destinationPath
+                ?: return@withContext TransferOutcome.Failed("مسار الحفظ غير محدد.", null, true)
+            val destFile = File(destPath)
+            destFile.parentFile?.mkdirs()
+            tempDir.mkdirs()
+
+            val localPartFile = loadedTask.tempFilePath?.let { File(it) }
+                ?: File(tempDir, "${loadedTask.id}.vhpart")
+            localPartFile.parentFile?.mkdirs()
+            partFile = localPartFile
+
+            // Verify device storage headroom before starting transfer
+            val minRequiredHeadroom = schedulerConfig.minFreeStorageMb.toLong() * 1024L * 1024L
+            val remainingEstimate = if (loadedTask.totalBytes > 0L) {
+                (loadedTask.totalBytes - localPartFile.length()).coerceAtLeast(0L)
+            } else 0L
+            val freeBytes = availableFreeBytesProvider()
+            if (freeBytes > 0L && freeBytes < (minRequiredHeadroom + remainingEstimate)) {
+                val msg = "المساحة التخزينية المتاحة غير كافية (المطلوب هامش ${schedulerConfig.minFreeStorageMb} MB على الأقل)."
+                recordError(loadedTask, msg, null, loadedTask.retryCount, isPermanent = true)
+                downloadRepository.markFailed(taskId, msg)
+                return@withContext TransferOutcome.Failed(msg, null, true)
+            }
+
+            downloadRepository.upsertDownload(
+                loadedTask.copy(
+                    status = DownloadStatus.DOWNLOADING,
+                    tempFilePath = localPartFile.absolutePath,
+                    errorMessage = null,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+
+            val isHls = loadedTask.mimeType.contains("mpegurl", ignoreCase = true) ||
+                loadedTask.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+
             val transferError = if (isHls) {
                 downloadHlsStream(
-                    task = initialTask,
-                    playlistUrl = initialTask.url,
-                    partFile = partFile,
+                    task = loadedTask,
+                    playlistUrl = loadedTask.url,
+                    partFile = localPartFile,
                     schedulerConfig = schedulerConfig,
                     isStoppedCheck = isStoppedCheck
                 )
             } else {
                 downloadSingleFile(
-                    task = initialTask,
-                    targetUrl = initialTask.url,
-                    partFile = partFile,
+                    task = loadedTask,
+                    targetUrl = loadedTask.url,
+                    partFile = localPartFile,
                     reportProgressToDb = true,
                     schedulerConfig = schedulerConfig,
                     isStoppedCheck = isStoppedCheck
@@ -102,11 +106,12 @@ class DownloadTransferExecutor(
             }
 
             // Optional A/V muxing when a separate audio track URL is provided
-            val finalCandidateFile = if (initialTask.requiresMuxing && !initialTask.audioTrackUrl.isNullOrBlank()) {
-                val audioPartFile = File(tempDir, "${initialTask.id}_audio.vhpart")
+            val audioTrackUrl = loadedTask.audioTrackUrl
+            val finalCandidateFile = if (loadedTask.requiresMuxing && !audioTrackUrl.isNullOrBlank()) {
+                val audioPartFile = File(tempDir, "${loadedTask.id}_audio.vhpart")
                 val audioTransfer = downloadSingleFile(
-                    task = initialTask,
-                    targetUrl = initialTask.audioTrackUrl!!,
+                    task = loadedTask,
+                    targetUrl = audioTrackUrl,
                     partFile = audioPartFile,
                     reportProgressToDb = false,
                     schedulerConfig = schedulerConfig,
@@ -115,40 +120,40 @@ class DownloadTransferExecutor(
                 if (audioTransfer != null) {
                     return@withContext audioTransfer
                 }
-                val muxedTemp = File(tempDir, "${initialTask.id}_muxed.vhpart")
-                when (val muxResult = muxer(partFile, audioPartFile, muxedTemp)) {
+                val muxedTemp = File(tempDir, "${loadedTask.id}_muxed.vhpart")
+                when (val muxResult = muxer(localPartFile, audioPartFile, muxedTemp)) {
                     is AppResult.Success -> {
-                        partFile.delete()
+                        localPartFile.delete()
                         audioPartFile.delete()
                         muxResult.data
                     }
                     is AppResult.Error -> {
                         audioPartFile.delete()
                         muxedTemp.delete()
-                        recordError(initialTask, muxResult.message, null, initialTask.retryCount, isPermanent = true)
+                        recordError(loadedTask, muxResult.message, null, loadedTask.retryCount, isPermanent = true)
                         downloadRepository.markFailed(taskId, muxResult.message)
                         return@withContext TransferOutcome.Failed(muxResult.message, null, true)
                     }
                 }
             } else {
-                partFile
+                localPartFile
             }
 
             // Reload latest expected size (might have been discovered during HTTP response)
-            val latestTask = downloadRepository.getDownloadById(taskId) ?: initialTask
-            val expectedVerifyBytes = if (!isHls && !initialTask.requiresMuxing) latestTask.totalBytes else -1L
+            val latestTask = downloadRepository.getDownloadById(taskId) ?: loadedTask
+            val expectedVerifyBytes = if (!isHls && !loadedTask.requiresMuxing) latestTask.totalBytes else -1L
             val integrity = DownloadIntegrityVerifier.verify(
                 file = finalCandidateFile,
                 expectedSizeBytes = expectedVerifyBytes,
-                expectedExt = initialTask.formatExt,
-                mimeType = initialTask.mimeType,
+                expectedExt = loadedTask.formatExt,
+                mimeType = loadedTask.mimeType,
                 computeChecksum = true
             )
 
             if (!integrity.isValid) {
                 val msg = integrity.failureReason ?: "فشل التحقق من سلامة الملف المنزّل."
                 finalCandidateFile.delete()
-                recordError(initialTask, msg, null, initialTask.retryCount, isPermanent = false)
+                recordError(loadedTask, msg, null, loadedTask.retryCount, isPermanent = false)
                 return@withContext handleFailureOrRetry(
                     task = latestTask,
                     classified = ClassifiedDownloadError(msg, null, isRetryable = true),
@@ -174,26 +179,35 @@ class DownloadTransferExecutor(
             )
             TransferOutcome.Completed(destFile, finalSize, integrity.sha256)
         } catch (ce: CancellationException) {
-            val latest = downloadRepository.getDownloadById(taskId)
+            val latest = runCatching { downloadRepository.getDownloadById(taskId) }.getOrNull()
             if (latest?.status == DownloadStatus.CANCELLED) {
-                partFile.delete()
+                runCatching { partFile?.delete() }
                 TransferOutcome.Cancelled
             } else {
-                downloadRepository.updateDetailedProgress(
-                    id = taskId,
-                    downloadedBytes = partFile.length(),
-                    totalBytes = latest?.totalBytes ?: initialTask.totalBytes,
-                    speedBytesPerSec = 0L,
-                    averageSpeedBytesPerSec = 0L,
-                    etaSeconds = null,
-                    status = DownloadStatus.PAUSED
-                )
+                runCatching {
+                    downloadRepository.updateDetailedProgress(
+                        id = taskId,
+                        downloadedBytes = partFile?.length() ?: 0L,
+                        totalBytes = latest?.totalBytes ?: initialTask?.totalBytes ?: -1L,
+                        speedBytesPerSec = 0L,
+                        averageSpeedBytesPerSec = 0L,
+                        etaSeconds = null,
+                        status = DownloadStatus.PAUSED
+                    )
+                }
                 TransferOutcome.Paused
             }
-        } catch (e: Exception) {
-            val latest = downloadRepository.getDownloadById(taskId) ?: initialTask
-            val classified = DownloadErrorClassifier.classifyException(e)
-            handleFailureOrRetry(latest, classified, schedulerConfig)
+        } catch (t: Throwable) {
+            val latest = runCatching { downloadRepository.getDownloadById(taskId) }.getOrNull() ?: initialTask
+            val classified = DownloadErrorClassifier.classifyException(
+                (t as? Exception) ?: RuntimeException(t.message ?: "خطأ غير متوقع أثناء التنزيل", t)
+            )
+            if (latest != null) {
+                runCatching { handleFailureOrRetry(latest, classified, schedulerConfig) }
+                    .getOrElse { TransferOutcome.Failed(classified.arabicMessage, classified.httpCode, true) }
+            } else {
+                TransferOutcome.Failed(classified.arabicMessage, classified.httpCode, true)
+            }
         }
     }
 

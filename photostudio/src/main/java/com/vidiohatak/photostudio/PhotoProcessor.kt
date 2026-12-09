@@ -61,13 +61,18 @@ class PhotoProcessor(
         logoBitmap: Bitmap? = null,
         isPreview: Boolean = false
     ): Bitmap {
+        if (source.isRecycled) {
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
+        val safeBg = customBgBitmap?.takeUnless { it.isRecycled }
+        val safeLogo = logoBitmap?.takeUnless { it.isRecycled }
         // 1. Crop
         val l = (config.cropLeft.coerceIn(0f, 0.85f) * source.width).roundToInt()
         val t = (config.cropTop.coerceIn(0f, 0.85f) * source.height).roundToInt()
         val r = (config.cropRight.coerceIn(0.15f, 1f) * source.width).roundToInt().coerceAtLeast(l + 16)
         val b = (config.cropBottom.coerceIn(0.15f, 1f) * source.height).roundToInt().coerceAtLeast(t + 16)
         var working = if (l > 0 || t > 0 || r < source.width || b < source.height) {
-            Bitmap.createBitmap(source, l, t, (r - l).coerceAtMost(source.width - l), (b - t).coerceAtMost(source.height - t))
+            Bitmap.createBitmap(source, l, t, (r - l).coerceAtMost(source.width - l).coerceAtLeast(1), (b - t).coerceAtMost(source.height - t).coerceAtLeast(1))
         } else {
             source
         }
@@ -117,20 +122,20 @@ class PhotoProcessor(
                 foreground = working,
                 mode = config.backgroundMode,
                 solidColorArgb = config.backgroundColorArgb.toInt(),
-                customBackground = customBgBitmap
+                customBackground = safeBg
             )
-            if (working != source) working.recycle()
+            if (working !== source) working.recycle()
             working = bgProcessed
         }
 
         if (!isPreview && config.upscaleFactor > 1) {
             val upscaled = PhotoBackgroundAndEnhanceEngine.upscaleWithClarity(working, config.upscaleFactor)
-            if (working != source) working.recycle()
+            if (working !== source) working.recycle()
             working = upscaled
         }
 
         // 5. Color adjustments (brightness, contrast, saturation, warmth, auto-enhance)
-        val out = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(working.width.coerceAtLeast(1), working.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -153,19 +158,19 @@ class PhotoProcessor(
         colorMatrix.postConcat(bcWarmMatrix)
         paint.colorFilter = ColorMatrixColorFilter(colorMatrix)
         canvas.drawBitmap(working, 0f, 0f, paint)
-        if (working != source) working.recycle()
+        if (working !== source) working.recycle()
 
         // 6. Frame, Stickers, Logo, and Arabic RTL Text Overlays
         drawFrame(canvas, out.width, out.height, config.frameStyle)
         drawStickers(canvas, out.width, out.height, config)
-        if (logoBitmap != null) {
+        if (safeLogo != null) {
             val logoW = out.width * config.logoScale.coerceIn(0.06f, 0.45f)
-            val aspect = logoBitmap.height.toFloat() / logoBitmap.width.coerceAtLeast(1).toFloat()
+            val aspect = safeLogo.height.toFloat() / safeLogo.width.coerceAtLeast(1).toFloat()
             val logoH = logoW * aspect
             val lx = config.logoPositionX.coerceIn(0.08f, 0.92f) * out.width
             val ly = config.logoPositionY.coerceIn(0.08f, 0.92f) * out.height
             canvas.drawBitmap(
-                logoBitmap,
+                safeLogo,
                 null,
                 RectF(lx - logoW / 2f, ly - logoH / 2f, lx + logoW / 2f, ly + logoH / 2f),
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -301,12 +306,16 @@ class PhotoProcessor(
         config: PhotoStudioEditConfig,
         outputPrefix: String = "photo_studio"
     ): AppResult<File> = withContext(Dispatchers.IO) {
+        var original: Bitmap? = null
+        var bgBmp: Bitmap? = null
+        var logoBmp: Bitmap? = null
+        var processed: Bitmap? = null
         try {
-            val original = decodeSampledBitmap(sourceUri, 2048)
+            original = decodeSampledBitmap(sourceUri, 2048)
                 ?: return@withContext AppResult.Error("تعذر قراءة الصورة المحددة")
-            val bgBmp = config.backgroundImageUri?.let { decodeSampledBitmap(Uri.parse(it), 1920) }
-            val logoBmp = config.logoUri?.let { decodeSampledBitmap(Uri.parse(it), 640) }
-            val processed = applyStudioTransform(original, config, bgBmp, logoBmp, isPreview = false)
+            bgBmp = config.backgroundImageUri?.let { decodeSampledBitmap(Uri.parse(it), 1920) }
+            logoBmp = config.logoUri?.let { decodeSampledBitmap(Uri.parse(it), 640) }
+            processed = applyStudioTransform(original, config, bgBmp, logoBmp, isPreview = false)
             val usePng = config.exportAsPng || config.backgroundMode == PhotoBackgroundMode.REMOVE_TRANSPARENT
             val ext = if (usePng) "png" else "jpg"
             val outFile = storageManager.createExportFile(outputPrefix, ext)
@@ -317,13 +326,16 @@ class PhotoProcessor(
                     processed.compress(Bitmap.CompressFormat.JPEG, config.exportQuality.coerceIn(50, 100), stream)
                 }
             }
-            original.recycle()
-            bgBmp?.recycle()
-            logoBmp?.recycle()
-            processed.recycle()
             AppResult.Success(outFile)
-        } catch (e: Exception) {
-            AppResult.Error("تعذر حفظ الصورة المعدّلة: ${e.localizedMessage ?: "خطأ غير متوقع"}", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppResult.Error("تعذر حفظ الصورة المعدّلة: ${t.localizedMessage ?: "خطأ غير متوقع"}", t)
+        } finally {
+            runCatching { original?.takeUnless { it.isRecycled }?.recycle() }
+            runCatching { bgBmp?.takeUnless { it.isRecycled }?.recycle() }
+            runCatching { logoBmp?.takeUnless { it.isRecycled }?.recycle() }
+            runCatching { processed?.takeUnless { it.isRecycled }?.recycle() }
         }
     }
 
@@ -333,24 +345,32 @@ class PhotoProcessor(
         asPng: Boolean = false
     ): AppResult<File> = withContext(Dispatchers.IO) {
         try {
+            if (bitmap.isRecycled) {
+                return@withContext AppResult.Error("الصورة غير صالحة أو تم تحريرها مسبقاً.")
+            }
             val outFile = storageManager.createExportFile(prefix, if (asPng) "png" else "jpg")
             outFile.outputStream().use { stream ->
                 if (asPng) bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
                 else bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)
             }
             AppResult.Success(outFile)
-        } catch (e: Exception) {
-            AppResult.Error("تعذر حفظ الملف: ${e.localizedMessage ?: "خطأ"}", e)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppResult.Error("تعذر حفظ الملف: ${t.localizedMessage ?: "خطأ"}", t)
         }
     }
 
     fun decodeSampledBitmap(uri: Uri, maxDim: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-        var sample = 1
-        while (maxSide / sample > maxDim) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxSide / sample > maxDim) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull()
     }
 }

@@ -82,15 +82,26 @@ class StorageWorkspaceManager(
     }
 
     suspend fun copyUriToTempFile(uri: Uri, fallbackExt: String = "tmp"): File? = withContext(Dispatchers.IO) {
-        val displayName = resolveDisplayName(uri) ?: "input_${System.currentTimeMillis()}.$fallbackExt"
-        val outFile = File(tempDir, displayName)
+        val rawName = resolveDisplayName(uri) ?: "input_${System.currentTimeMillis()}.$fallbackExt"
+        val cleanName = rawName.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_")
+            .trim('.')
+            .take(80)
+            .ifBlank { "input_${System.currentTimeMillis()}.$fallbackExt" }
+        val outFile = File(tempDir, "${System.currentTimeMillis()}_$cleanName")
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            outFile.parentFile?.mkdirs()
+            val opened = context.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
+                true
+            } ?: false
+            if (!opened) {
+                outFile.delete()
+                null
+            } else {
+                outFile.takeIf { it.exists() && it.length() > 0L }
             }
-            outFile.takeIf { it.exists() && it.length() > 0L }
         }.getOrNull()
     }
 

@@ -37,11 +37,11 @@ class MediaIndexingEngine(
         val metaMap = storedMetadata.associateBy { it.uriString }
         val categoryMap = (DefaultMediaCategories.ALL + categories).associate { it.id to it.nameAr }
         val downloadsByPath = downloads
-            .filter { !it.destinationPath.isNullOrBlank() }
-            .associateBy { Uri.fromFile(File(it.destinationPath!!)).toString() }
+            .mapNotNull { dl -> dl.destinationPath?.takeIf { it.isNotBlank() }?.let { path -> Uri.fromFile(File(path)).toString() to dl } }
+            .toMap()
         val projectsByOutput = projects
-            .filter { !it.outputUri.isNullOrBlank() }
-            .associateBy { it.outputUri!! }
+            .mapNotNull { proj -> proj.outputUri?.takeIf { it.isNotBlank() }?.let { out -> out to proj } }
+            .toMap()
 
         return rawItems.map { item ->
             val existing = metaMap[item.uriString]
@@ -205,9 +205,10 @@ class MediaIndexingEngine(
     }
 
     private fun findMatchingSubtitleText(item: MediaItem, subtitleMap: Map<String, String>): String {
-        if (item.mediaType == MediaType.SUBTITLE && !item.filePath.isNullOrBlank()) {
+        val fp = item.filePath
+        if (item.mediaType == MediaType.SUBTITLE && !fp.isNullOrBlank()) {
             return runCatching {
-                stripSubtitleTimecodes(File(item.filePath!!).readText(Charsets.UTF_8).take(16_000))
+                stripSubtitleTimecodes(File(fp).readText(Charsets.UTF_8).take(16_000))
             }.getOrDefault("")
         }
         val stem = item.title.substringBeforeLast('.').lowercase()

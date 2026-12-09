@@ -22,6 +22,7 @@ import com.vidiohatak.domain.PreferencesRepository
 import com.vidiohatak.domain.SmartMediaAnalysis
 import com.vidiohatak.notifications.AppNotificationManager
 import com.vidiohatak.storage.StorageWorkspaceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -39,6 +40,14 @@ object DownloaderDependencies {
     lateinit var storageManager: StorageWorkspaceManager
     lateinit var notificationManager: AppNotificationManager
     lateinit var downloadController: DownloadController
+
+    fun isInitialized(): Boolean =
+        ::okHttpClient.isInitialized &&
+            ::downloadRepository.isInitialized &&
+            ::preferencesRepository.isInitialized &&
+            ::storageManager.isInitialized &&
+            ::notificationManager.isInitialized &&
+            ::downloadController.isInitialized
 }
 
 class DownloadWorker(
@@ -47,54 +56,71 @@ class DownloadWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (!DownloaderDependencies.isInitialized()) {
+            return@withContext Result.failure()
+        }
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
-        val config = runCatching {
-            DownloaderDependencies.preferencesRepository.preferences.first().schedulerConfig
-        }.getOrDefault(DownloadSchedulerConfig())
+        try {
+            val config = runCatching {
+                DownloaderDependencies.preferencesRepository.preferences.first().schedulerConfig
+            }.getOrDefault(DownloadSchedulerConfig())
 
-        val executor = DownloadTransferExecutor(
-            okHttpClient = DownloaderDependencies.okHttpClient,
-            downloadRepository = DownloaderDependencies.downloadRepository,
-            availableFreeBytesProvider = { DownloaderDependencies.storageManager.getAvailableFreeBytes() }
-        )
+            val executor = DownloadTransferExecutor(
+                okHttpClient = DownloaderDependencies.okHttpClient,
+                downloadRepository = DownloaderDependencies.downloadRepository,
+                availableFreeBytesProvider = { DownloaderDependencies.storageManager.getAvailableFreeBytes() }
+            )
 
-        val outcome = executor.execute(
-            taskId = taskId,
-            tempDir = DownloaderDependencies.storageManager.tempDir,
-            schedulerConfig = config,
-            isStoppedCheck = { isStopped }
-        )
+            val outcome = executor.execute(
+                taskId = taskId,
+                tempDir = DownloaderDependencies.storageManager.tempDir,
+                schedulerConfig = config,
+                isStoppedCheck = { isStopped }
+            )
 
-        when (outcome) {
-            is TransferOutcome.Completed -> {
-                DownloaderDependencies.notificationManager.postNotification(
-                    title = "اكتمل التنزيل بنجاح",
-                    message = "تم حفظ ${outcome.destFile.name} والتحقق من سلامته.",
-                    channelId = AppNotificationManager.CHANNEL_DOWNLOADS,
-                    category = "التنزيلات"
-                )
-                DownloaderDependencies.downloadController.dispatchNextQueuedTasks()
-                Result.success()
+            when (outcome) {
+                is TransferOutcome.Completed -> {
+                    runCatching {
+                        DownloaderDependencies.notificationManager.postNotification(
+                            title = "اكتمل التنزيل بنجاح",
+                            message = "تم حفظ ${outcome.destFile.name} والتحقق من سلامته.",
+                            channelId = AppNotificationManager.CHANNEL_DOWNLOADS,
+                            category = "التنزيلات"
+                        )
+                    }
+                    runCatching { DownloaderDependencies.downloadController.dispatchNextQueuedTasks() }
+                    Result.success()
+                }
+                is TransferOutcome.RetryScheduled -> {
+                    runCatching {
+                        DownloaderDependencies.downloadController.scheduleRetryWorker(taskId, outcome.delaySeconds, config)
+                    }
+                    Result.success()
+                }
+                is TransferOutcome.Paused, TransferOutcome.Cancelled -> {
+                    runCatching { DownloaderDependencies.downloadController.dispatchNextQueuedTasks() }
+                    Result.success()
+                }
+                is TransferOutcome.Failed -> {
+                    val taskTitle = runCatching {
+                        DownloaderDependencies.downloadRepository.getDownloadById(taskId)?.title
+                    }.getOrNull() ?: "مهمة تنزيل"
+                    runCatching {
+                        DownloaderDependencies.notificationManager.postNotification(
+                            title = "تعذر إكمال التنزيل",
+                            message = "$taskTitle: ${outcome.reason}",
+                            channelId = AppNotificationManager.CHANNEL_DOWNLOADS,
+                            category = "التنزيلات"
+                        )
+                    }
+                    runCatching { DownloaderDependencies.downloadController.dispatchNextQueuedTasks() }
+                    Result.failure()
+                }
             }
-            is TransferOutcome.RetryScheduled -> {
-                DownloaderDependencies.downloadController.scheduleRetryWorker(taskId, outcome.delaySeconds, config)
-                Result.success()
-            }
-            is TransferOutcome.Paused, TransferOutcome.Cancelled -> {
-                DownloaderDependencies.downloadController.dispatchNextQueuedTasks()
-                Result.success()
-            }
-            is TransferOutcome.Failed -> {
-                val taskTitle = DownloaderDependencies.downloadRepository.getDownloadById(taskId)?.title ?: "مهمة تنزيل"
-                DownloaderDependencies.notificationManager.postNotification(
-                    title = "تعذر إكمال التنزيل",
-                    message = "$taskTitle: ${outcome.reason}",
-                    channelId = AppNotificationManager.CHANNEL_DOWNLOADS,
-                    category = "التنزيلات"
-                )
-                DownloaderDependencies.downloadController.dispatchNextQueuedTasks()
-                Result.failure()
-            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.failure()
         }
     }
 
@@ -118,24 +144,31 @@ class DownloadController(
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
     private val dispatchMutex = Mutex()
 
+    suspend fun enqueueDownloadOutcome(analysis: LinkAnalysisResult): EnqueueOutcome {
+        return runCatching {
+            enqueueFromDetails(
+                url = analysis.resolvedUrl,
+                title = analysis.title,
+                suggestedFileName = analysis.suggestedFileName,
+                mimeType = analysis.mimeType,
+                mediaType = analysis.mediaType,
+                totalBytes = analysis.contentLengthBytes,
+                supportsRange = analysis.supportsRange,
+                platform = LinkPlatform.DIRECT_MEDIA,
+                thumbnailUrl = analysis.previewImageUrl,
+                qualityLabel = "الأصل",
+                formatExt = analysis.suggestedFileName.substringAfterLast('.', "mp4").lowercase().ifBlank { "mp4" },
+                priority = DownloadPriority.NORMAL,
+                audioTrackUrl = null,
+                requiresMuxing = false
+            )
+        }.getOrElse { err ->
+            EnqueueOutcome.Rejected(err.localizedMessage ?: "تعذر إضافة مهمة التنزيل.")
+        }
+    }
+
     suspend fun enqueueDownload(analysis: LinkAnalysisResult): DownloadTask {
-        val outcome = enqueueFromDetails(
-            url = analysis.resolvedUrl,
-            title = analysis.title,
-            suggestedFileName = analysis.suggestedFileName,
-            mimeType = analysis.mimeType,
-            mediaType = analysis.mediaType,
-            totalBytes = analysis.contentLengthBytes,
-            supportsRange = analysis.supportsRange,
-            platform = LinkPlatform.DIRECT_MEDIA,
-            thumbnailUrl = analysis.previewImageUrl,
-            qualityLabel = "الأصل",
-            formatExt = analysis.suggestedFileName.substringAfterLast('.', "mp4").lowercase().ifBlank { "mp4" },
-            priority = DownloadPriority.NORMAL,
-            audioTrackUrl = null,
-            requiresMuxing = false
-        )
-        return when (outcome) {
+        return when (val outcome = enqueueDownloadOutcome(analysis)) {
             is EnqueueOutcome.Enqueued -> outcome.task
             is EnqueueOutcome.DuplicateSkipped -> outcome.existingTask
             is EnqueueOutcome.Rejected -> throw IllegalStateException(outcome.reason)
@@ -437,11 +470,13 @@ class DownloadController(
             builder.setInitialDelay(delaySeconds, TimeUnit.SECONDS)
         }
 
-        workManager.enqueueUniqueWork(
-            uniqueWorkName(taskId),
-            ExistingWorkPolicy.REPLACE,
-            builder.build()
-        )
+        runCatching {
+            workManager.enqueueUniqueWork(
+                uniqueWorkName(taskId),
+                ExistingWorkPolicy.REPLACE,
+                builder.build()
+            )
+        }
     }
 
     private fun uniqueWorkName(taskId: String) = "vidiohatak_dl_$taskId"

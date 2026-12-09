@@ -93,9 +93,12 @@ class VideoTrimProcessor(
 
             muxer.stop()
             AppResult.Success(outputFile)
-        } catch (e: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
             runCatching { outputFile.delete() }
-            AppResult.Error("فشل قص الفيديو: ${e.localizedMessage ?: "خطأ في المعالجة"}", e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outputFile.delete() }
+            AppResult.Error("فشل قص الفيديو: ${t.localizedMessage ?: "خطأ في المعالجة"}", t)
         } finally {
             runCatching { extractor.release() }
             runCatching { muxer?.release() }

@@ -47,9 +47,12 @@ class VideoReverseAndFreezeProcessor(
             }
             bmp.recycle()
             AppResult.Success(outFile)
-        } catch (e: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
             runCatching { outFile.delete() }
-            AppResult.Error("فشل استخراج إطار التجميد: ${e.localizedMessage ?: "خطأ"}", e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outFile.delete() }
+            AppResult.Error("فشل استخراج إطار التجميد: ${t.localizedMessage ?: "خطأ"}", t)
         } finally {
             runCatching { retriever.release() }
         }
@@ -112,9 +115,12 @@ class VideoReverseAndFreezeProcessor(
             }
             bmp.recycle()
             AppResult.Success(outFile)
-        } catch (e: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
             runCatching { outFile.delete() }
-            AppResult.Error("فشل إنشاء بطاقة المقدمة/الخاتمة: ${e.localizedMessage ?: "خطأ"}", e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outFile.delete() }
+            AppResult.Error("فشل إنشاء بطاقة المقدمة/الخاتمة: ${t.localizedMessage ?: "خطأ"}", t)
         }
     }
 
@@ -179,13 +185,15 @@ class VideoReverseAndFreezeProcessor(
 
             fun drainEncoder(endOfStream: Boolean) {
                 if (endOfStream) encoder.signalEndOfInputStream()
+                var idleRetries = 0
                 while (true) {
                     val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
                     when {
                         outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream) break
+                            if (!endOfStream || ++idleRetries > 180) break
                         }
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            idleRetries = 0
                             if (!muxerStarted) {
                                 trackIndex = muxer.addTrack(encoder.outputFormat)
                                 muxer.start()
@@ -193,6 +201,7 @@ class VideoReverseAndFreezeProcessor(
                             }
                         }
                         outIdx >= 0 -> {
+                            idleRetries = 0
                             val encoded = encoder.getOutputBuffer(outIdx)
                             if (encoded != null && bufferInfo.size > 0 && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && muxerStarted) {
                                 encoded.position(bufferInfo.offset)
@@ -208,7 +217,7 @@ class VideoReverseAndFreezeProcessor(
 
             frameTimestampsMs.forEachIndexed { idx, tsMs ->
                 if (!coroutineContext.isActive) {
-                    throw InterruptedException("تم إلغاء عكس الفيديو")
+                    throw kotlinx.coroutines.CancellationException("تم إلغاء عكس الفيديو")
                 }
                 val rawBmp = retriever.getFrameAtTime(tsMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(tsMs * 1000L)
@@ -228,9 +237,12 @@ class VideoReverseAndFreezeProcessor(
             drainEncoder(true)
             if (muxerStarted) muxer.stop()
             AppResult.Success(outFile)
-        } catch (e: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
             runCatching { outFile.delete() }
-            AppResult.Error("تعذر عكس الفيديو: ${e.localizedMessage ?: "خطأ في الترميز"}", e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outFile.delete() }
+            AppResult.Error("تعذر عكس الفيديو: ${t.localizedMessage ?: "خطأ في الترميز"}", t)
         } finally {
             runCatching { retriever.release() }
             runCatching { encoder?.stop(); encoder?.release() }

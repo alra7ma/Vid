@@ -43,13 +43,18 @@ class AndroidTtsSynthesizer(
 
     fun initialize() {
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                refreshVoices()
-            } else {
-                _isReady.value = false
-                _statusNote.value = "محرك النطق (TTS) غير متوفر أو غير مفعّل على هذا الجهاز."
+        runCatching {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { refreshVoices() }
+                } else {
+                    _isReady.value = false
+                    _statusNote.value = "محرك النطق (TTS) غير متوفر أو غير مفعّل على هذا الجهاز."
+                }
             }
+        }.onFailure {
+            _isReady.value = false
+            _statusNote.value = "تعذر تشغيل محرك النطق على هذا الجهاز."
         }
     }
 
@@ -99,11 +104,17 @@ class AndroidTtsSynthesizer(
 
     fun speakPreview(text: String, voiceName: String?, rate: Float, pitch: Float): AppResult<Unit> {
         val engine = tts ?: return AppResult.Error("محرك النطق غير جاهز بعد.")
-        if (text.isBlank()) return AppResult.Error("اكتب النص المطلوب تحويله أولاً.")
-        configureEngineVoice(engine, voiceName, rate, pitch)
-        val res = engine.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "tts_preview_${System.currentTimeMillis()}")
-        return if (res == TextToSpeech.SUCCESS) AppResult.Success(Unit)
-        else AppResult.Error("تعذر تشغيل المعاينة الصوتية.")
+        val cleanText = text.trim()
+        if (cleanText.isBlank()) return AppResult.Error("اكتب النص المطلوب تحويله أولاً.")
+        return try {
+            val maxLen = runCatching { TextToSpeech.getMaxSpeechInputLength() }.getOrDefault(3900).coerceAtLeast(500)
+            configureEngineVoice(engine, voiceName, rate, pitch)
+            val res = engine.speak(cleanText.take(maxLen), TextToSpeech.QUEUE_FLUSH, null, "tts_preview_${System.currentTimeMillis()}")
+            if (res == TextToSpeech.SUCCESS) AppResult.Success(Unit)
+            else AppResult.Error("تعذر تشغيل المعاينة الصوتية.")
+        } catch (t: Throwable) {
+            AppResult.Error("تعذر تشغيل المعاينة الصوتية: ${t.localizedMessage ?: "خطأ"}", t)
+        }
     }
 
     fun stopSpeaking() {
@@ -119,45 +130,50 @@ class AndroidTtsSynthesizer(
         outputPrefix: String = "tts_audio"
     ): AppResult<File> = withContext(Dispatchers.IO) {
         val engine = tts ?: return@withContext AppResult.Error("محرك النطق غير مهيأ.")
-        val cleanText = text.trim()
+        val maxLen = runCatching { TextToSpeech.getMaxSpeechInputLength() }.getOrDefault(3900).coerceAtLeast(500)
+        val cleanText = text.trim().take(maxLen)
         if (cleanText.isEmpty()) return@withContext AppResult.Error("أدخل النص المطلوب حفظه.")
 
-        withContext(Dispatchers.Main) {
-            configureEngineVoice(engine, voiceName, rate, pitch)
-        }
-
         val tempWav = File(storageManager.tempDir, "tts_raw_${System.currentTimeMillis()}.wav")
-        val utteranceId = UUID.randomUUID().toString()
-
-        val synthOk = suspendCancellableCoroutine { cont ->
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(true)
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(false)
-                }
-
-                override fun onError(id: String?, errorCode: Int) {
-                    if (id == utteranceId && cont.isActive) cont.resume(false)
-                }
-            })
-            val params = Bundle()
-            val queued = engine.synthesizeToFile(cleanText, params, tempWav, utteranceId)
-            if (queued != TextToSpeech.SUCCESS && cont.isActive) {
-                cont.resume(false)
+        try {
+            withContext(Dispatchers.Main) {
+                configureEngineVoice(engine, voiceName, rate, pitch)
             }
-        }
 
-        if (!synthOk || !tempWav.exists() || tempWav.length() < 64L) {
-            runCatching { tempWav.delete() }
-            return@withContext AppResult.Error("فشل توليد الملف الصوتي من محرك TTS (تأكد من تنزيل حزمة الصوت المختار).")
-        }
+            val utteranceId = UUID.randomUUID().toString()
 
-        val result = try {
+            val synthOk = suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation { runCatching { engine.stop() } }
+                runCatching {
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(true)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(false)
+                        }
+
+                        override fun onError(id: String?, errorCode: Int) {
+                            if (id == utteranceId && cont.isActive) cont.resume(false)
+                        }
+                    })
+                    val params = Bundle()
+                    val queued = engine.synthesizeToFile(cleanText, params, tempWav, utteranceId)
+                    if (queued != TextToSpeech.SUCCESS && cont.isActive) {
+                        cont.resume(false)
+                    }
+                }.onFailure {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+
+            if (!synthOk || !tempWav.exists() || tempWav.length() < 64L) {
+                return@withContext AppResult.Error("فشل توليد الملف الصوتي من محرك TTS (تأكد من تنزيل حزمة الصوت المختار).")
+            }
+
             if (outputFormat == AudioOutputFormat.WAV) {
                 val finalWav = storageManager.createExportFile(outputPrefix, "wav")
                 tempWav.copyTo(finalWav, overwrite = true)
@@ -172,12 +188,13 @@ class AndroidTtsSynthesizer(
                     outputPrefix = outputPrefix
                 )
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             AppResult.Error("تعذر تحويل ناتج النطق: ${t.localizedMessage ?: "خطأ"}", t)
         } finally {
             runCatching { tempWav.delete() }
         }
-        result
     }
 
     private fun configureEngineVoice(engine: TextToSpeech, voiceName: String?, rate: Float, pitch: Float) {

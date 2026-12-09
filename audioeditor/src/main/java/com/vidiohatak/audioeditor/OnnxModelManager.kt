@@ -36,12 +36,16 @@ class OnnxModelManager(
     fun inspectDeviceCapabilities(): DeviceMlCapabilities {
         val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
         val is64Bit = Build.SUPPORTED_64_BIT_ABIS?.isNotEmpty() == true
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(memInfo)
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.getMemoryInfo(memInfo)
+        }
 
-        val stat = StatFs(context.filesDir.absolutePath)
-        val freeMb = (stat.availableBytes / (1024L * 1024L))
+        val freeMb = runCatching {
+            val stat = StatFs(context.filesDir.absolutePath)
+            stat.availableBytes / (1024L * 1024L)
+        }.getOrDefault(0L)
 
         val ortVer = runCatching {
             OrtEnvironment.getEnvironment().version ?: "1.22.0"
@@ -257,6 +261,10 @@ class OnnxModelManager(
     suspend fun importLocalOnnxModel(uri: Uri, displayName: String?): AppResult<InstalledSeparationModel> =
         withContext(Dispatchers.IO) {
             val rawName = displayName?.takeIf { it.isNotBlank() }
+                ?.replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+                ?.trim('.')
+                ?.take(80)
+                ?.ifBlank { null }
                 ?: "custom_sep_${System.currentTimeMillis()}.onnx"
             val safeName = if (rawName.endsWith(".onnx", ignoreCase = true)) rawName else "$rawName.onnx"
             val target = File(modelsDir, safeName)
