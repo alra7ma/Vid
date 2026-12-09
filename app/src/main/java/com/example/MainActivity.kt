@@ -1,0 +1,172 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.vidiohatak.platform.ShareIntentParser
+import com.vidiohatak.platform.SharedLinkPayload
+import com.vidiohatak.platform.ShortcutAction
+import com.vidiohatak.settings.SettingsViewModel
+import com.vidiohatak.ui.VidiohatakAppRoot
+import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
+import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
+import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
+
+class MainActivity : ComponentActivity() {
+    private var incomingSharedPayload by mutableStateOf<SharedLinkPayload?>(null)
+    private var incomingShortcutAction by mutableStateOf<ShortcutAction?>(null)
+    private var launchEventSeq by mutableStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before setContent, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        consumeIntent(intent)
+
+        val container = (application as VidiohatakApplication).container
+
+        val mainViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return MainAppViewModel(
+                        linkResolver = container.linkResolver,
+                        linkHistoryRepository = container.linkHistoryRepository,
+                        smartLinkInboxRepository = container.smartLinkInboxRepository,
+                        smartLinkImportParser = container.smartLinkImportParser,
+                        smartMediaAnalyzer = container.smartMediaAnalyzer,
+                        batchDownloadPlanner = container.batchDownloadPlanner,
+                        preferencesRepository = container.preferencesRepository,
+                        downloadRepository = container.downloadRepository,
+                        downloadController = container.downloadController,
+                        clipboardHelper = container.clipboardHelper,
+                        mediaStoreScanner = container.mediaStoreScanner,
+                        storageManager = container.storageManager,
+                        networkMonitor = container.networkMonitor,
+                        mediaInspector = container.mediaInspector,
+                        videoTrimProcessor = container.videoTrimProcessor,
+                        audioProcessor = container.audioProcessor,
+                        photoProcessor = container.photoProcessor,
+                        subtitleProcessor = container.subtitleProcessor,
+                        aiService = container.aiService,
+                        projectManager = container.projectManager,
+                        backupManager = container.backupManager,
+                        automationManager = container.automationManager,
+                        automationRepository = container.automationRepository,
+                        notificationRepository = container.notificationRepository,
+                        backupRepository = container.backupRepository,
+                        notificationManager = container.notificationManager,
+                        cryptoManager = container.cryptoManager
+                    ) as T
+                }
+            }
+        )[MainAppViewModel::class.java]
+
+        val libraryViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return LibraryAndPlayerViewModel(
+                        appContext = applicationContext,
+                        mediaLibraryRepository = container.mediaLibraryRepository,
+                        mediaIndexingEngine = container.mediaIndexingEngine,
+                        mediaStoreScanner = container.mediaStoreScanner,
+                        storageManager = container.storageManager,
+                        downloadRepository = container.downloadRepository,
+                        projectManager = container.projectManager,
+                        mediaInspector = container.mediaInspector
+                    ) as T
+                }
+            }
+        )[LibraryAndPlayerViewModel::class.java]
+
+        val settingsViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return SettingsViewModel(container.preferencesRepository) as T
+                }
+            }
+        )[SettingsViewModel::class.java]
+
+        val videoStudioViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return VideoStudioViewModel(
+                        appContext = applicationContext,
+                        mediaInspector = container.mediaInspector,
+                        storageManager = container.storageManager,
+                        projectManager = container.projectManager,
+                        batchCutProcessor = container.videoBatchCutProcessor,
+                        reverseAndFreezeProcessor = container.videoReverseAndFreezeProcessor,
+                        studioEngine = container.videoStudioEngine,
+                        voiceoverRecorder = container.voiceoverRecorder
+                    ) as T
+                }
+            }
+        )[VideoStudioViewModel::class.java]
+
+        val photoStudioViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return PhotoStudioViewModel(
+                        appContext = applicationContext,
+                        photoProcessor = container.photoProcessor,
+                        photoToVideoEngine = container.photoToVideoEngine,
+                        storageManager = container.storageManager,
+                        projectManager = container.projectManager,
+                        mediaInspector = container.mediaInspector,
+                        aiService = container.aiService,
+                        voiceoverRecorder = container.voiceoverRecorder
+                    ) as T
+                }
+            }
+        )[PhotoStudioViewModel::class.java]
+
+        setContent {
+            VidiohatakAppRoot(
+                mainViewModel = mainViewModel,
+                libraryViewModel = libraryViewModel,
+                videoStudioViewModel = videoStudioViewModel,
+                photoStudioViewModel = photoStudioViewModel,
+                settingsViewModel = settingsViewModel,
+                mediaInspector = container.mediaInspector,
+                storageManager = container.storageManager,
+                notificationManager = container.notificationManager,
+                incomingSharedPayload = incomingSharedPayload,
+                incomingShortcutAction = incomingShortcutAction,
+                launchEventSeq = launchEventSeq
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeIntent(intent)
+    }
+
+    private fun consumeIntent(intent: Intent?) {
+        incomingSharedPayload = ShareIntentParser.extractSharedPayload(intent)
+        incomingShortcutAction = ShortcutAction.fromIntent(intent)
+        launchEventSeq++
+    }
+}

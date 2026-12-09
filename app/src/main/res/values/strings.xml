@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">فيديوهاتك</string>
+    <string name="shortcut_paste_download_short">لصق وتنزيل</string>
+    <string name="shortcut_paste_download_long">لصق وتحليل وتنزيل من الحافظة</string>
+    <string name="shortcut_check_clipboard_short">فحص الحافظة</string>
+    <string name="shortcut_check_clipboard_long">فحص الروابط الموجودة في الحافظة</string>
+    <string name="shortcut_open_downloads_short">التنزيلات</string>
+    <string name="shortcut_open_downloads_long">فتح قسم التنزيلات</string>
+    <string name="shortcut_open_library_short">المكتبة</string>
+    <string name="shortcut_open_library_long">فتح مكتبة الوسائط</string>
+    <string name="shortcut_open_studio_short">الاستوديو</string>
+    <string name="shortcut_open_studio_long">فتح استوديو التحرير والذكاء</string>
+</resources>

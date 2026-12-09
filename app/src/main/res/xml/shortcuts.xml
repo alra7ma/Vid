@@ -1,0 +1,57 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste_and_download"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_paste"
+        android:shortcutShortLabel="@string/shortcut_paste_download_short"
+        android:shortcutLongLabel="@string/shortcut_paste_download_long">
+        <intent
+            android:action="com.vidiohatak.action.PASTE_AND_DOWNLOAD"
+            android:targetPackage="com.aistudio.vidiohatak.vkmxra"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="check_clipboard"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_clipboard"
+        android:shortcutShortLabel="@string/shortcut_check_clipboard_short"
+        android:shortcutLongLabel="@string/shortcut_check_clipboard_long">
+        <intent
+            android:action="com.vidiohatak.action.CHECK_CLIPBOARD"
+            android:targetPackage="com.aistudio.vidiohatak.vkmxra"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_downloads"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_downloads"
+        android:shortcutShortLabel="@string/shortcut_open_downloads_short"
+        android:shortcutLongLabel="@string/shortcut_open_downloads_long">
+        <intent
+            android:action="com.vidiohatak.action.OPEN_DOWNLOADS"
+            android:targetPackage="com.aistudio.vidiohatak.vkmxra"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_library"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_library"
+        android:shortcutShortLabel="@string/shortcut_open_library_short"
+        android:shortcutLongLabel="@string/shortcut_open_library_long">
+        <intent
+            android:action="com.vidiohatak.action.OPEN_LIBRARY"
+            android:targetPackage="com.aistudio.vidiohatak.vkmxra"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_studio"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_studio"
+        android:shortcutShortLabel="@string/shortcut_open_studio_short"
+        android:shortcutLongLabel="@string/shortcut_open_studio_long">
+        <intent
+            android:action="com.vidiohatak.action.OPEN_STUDIO"
+            android:targetPackage="com.aistudio.vidiohatak.vkmxra"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

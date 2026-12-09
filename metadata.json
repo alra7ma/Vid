@@ -1,0 +1,6 @@
+{
+  "name": "فيديوهاتك",
+  "description": "منظومة فيديوهاتك المتكاملة لإدارة وتنزيل وتشغيل وتحرير الفيديوهات والصور والصوتيات ومعالجتها بالذكاء الاصطناعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

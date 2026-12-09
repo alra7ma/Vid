@@ -1,0 +1,563 @@
+package com.vidiohatak.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vidiohatak.media.MediaInspector
+import com.vidiohatak.notifications.AppNotificationManager
+import com.vidiohatak.platform.SharedLinkPayload
+import com.vidiohatak.platform.ShortcutAction
+import com.vidiohatak.settings.SettingsViewModel
+import com.vidiohatak.storage.StorageWorkspaceManager
+import com.vidiohatak.ui.components.CellularConsentDialog
+import com.vidiohatak.ui.components.LinkInspectorModal
+import com.vidiohatak.ui.components.SmartMediaAnalyzerSheet
+import com.vidiohatak.ui.components.VidiohatakLogoMark
+import com.vidiohatak.ui.screens.AiStudioScreen
+import com.vidiohatak.ui.screens.AudioEditorScreen
+import com.vidiohatak.ui.screens.AutomationScreen
+import com.vidiohatak.ui.screens.BackupAndSecurityScreen
+import com.vidiohatak.ui.screens.BatchDownloadProScreen
+import com.vidiohatak.ui.screens.DownloadsScreen
+import com.vidiohatak.ui.screens.DuplicateIntelligenceScreen
+import com.vidiohatak.ui.screens.HomeScreen
+import com.vidiohatak.ui.screens.NotificationsScreen
+import com.vidiohatak.ui.screens.PersonalMediaLibraryScreen
+import com.vidiohatak.ui.screens.ProjectsScreen
+import com.vidiohatak.ui.screens.SettingsScreen
+import com.vidiohatak.ui.screens.SmartLinkInboxScreen
+import com.vidiohatak.ui.screens.SplashScreen
+import com.vidiohatak.ui.screens.StatsScreen
+import com.vidiohatak.ui.screens.StudioHubScreen
+import com.vidiohatak.ui.screens.SubtitleStudioScreen
+import com.vidiohatak.ui.screens.UltimatePlayerScreen
+import com.vidiohatak.ui.screens.photostudio.PhotoEditingStudioScreen
+import com.vidiohatak.ui.screens.photostudio.PhotoToVideoStudioScreen
+import com.vidiohatak.ui.screens.videostudio.VideoStudioScreen
+import com.vidiohatak.ui.theme.VidiohatakTheme
+import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
+import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
+import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
+import kotlinx.coroutines.launch
+
+enum class MainTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String
+) {
+    HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+    DOWNLOADS("التنزيلات", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
+    LIBRARY("مكتبتي", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_library"),
+    STUDIO("الاستوديو", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_studio")
+}
+
+sealed interface SubRoute {
+    data object None : SubRoute
+    data object SmartLinkInbox : SubRoute
+    data object BatchDownloadPro : SubRoute
+    data object Duplicates : SubRoute
+    data class Player(val uri: String, val title: String, val isAudio: Boolean, val playlistId: String? = null) : SubRoute
+    data class VideoEditor(val uri: String? = null) : SubRoute
+    data class AudioEditor(val uri: String? = null) : SubRoute
+    data class PhotoStudio(val uri: String? = null) : SubRoute
+    data class PhotoToVideo(val initialUris: List<String> = emptyList()) : SubRoute
+    data object SubtitleStudio : SubRoute
+    data object AiStudio : SubRoute
+    data object Projects : SubRoute
+    data object Stats : SubRoute
+    data object Backup : SubRoute
+    data object Automation : SubRoute
+    data object Notifications : SubRoute
+    data object Settings : SubRoute
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VidiohatakAppRoot(
+    mainViewModel: MainAppViewModel,
+    libraryViewModel: LibraryAndPlayerViewModel,
+    videoStudioViewModel: VideoStudioViewModel,
+    photoStudioViewModel: PhotoStudioViewModel,
+    settingsViewModel: SettingsViewModel,
+    mediaInspector: MediaInspector,
+    storageManager: StorageWorkspaceManager,
+    notificationManager: AppNotificationManager,
+    incomingSharedPayload: SharedLinkPayload? = null,
+    incomingShortcutAction: ShortcutAction? = null,
+    launchEventSeq: Int = 0
+) {
+    val preferences by settingsViewModel.preferences.collectAsStateWithLifecycle()
+    val notifications by mainViewModel.notifications.collectAsStateWithLifecycle()
+    val inboxItems by mainViewModel.inboxItems.collectAsStateWithLifecycle()
+    val showInspector by mainViewModel.showInspectorSheet.collectAsStateWithLifecycle()
+    val activeReport by mainViewModel.activeInspectionReport.collectAsStateWithLifecycle()
+    val isAnalyzingLink by mainViewModel.isAnalyzingLink.collectAsStateWithLifecycle()
+    val showMediaAnalyzer by mainViewModel.showMediaAnalyzerSheet.collectAsStateWithLifecycle()
+    val activeMediaAnalysis by mainViewModel.activeMediaAnalysis.collectAsStateWithLifecycle()
+    val isAnalyzingMedia by mainViewModel.isAnalyzingMedia.collectAsStateWithLifecycle()
+    val pendingCellularPrompt by mainViewModel.pendingCellularConfirmation.collectAsStateWithLifecycle()
+
+    val unreadCount = remember(notifications) { notifications.count { !it.isRead } }
+    val inboxPendingCount = remember(inboxItems) { inboxItems.count { it.isQueued } }
+
+    var showSplash by remember { mutableStateOf(incomingSharedPayload == null && incomingShortcutAction == null) }
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                mainViewModel.onAppForegroundResume()
+                libraryViewModel.refreshLibrary()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(launchEventSeq) {
+        if (incomingSharedPayload != null) {
+            showSplash = false
+            mainViewModel.applyIncomingSharedPayload(incomingSharedPayload)
+            currentTab = MainTab.HOME
+            subRoute = SubRoute.None
+        } else if (incomingShortcutAction != null) {
+            showSplash = false
+            when (incomingShortcutAction) {
+                ShortcutAction.PASTE_AND_DOWNLOAD -> {
+                    currentTab = MainTab.HOME
+                    subRoute = SubRoute.None
+                    mainViewModel.checkClipboardExplicitly(analyzeImmediately = true, downloadIfDirect = true)
+                }
+                ShortcutAction.CHECK_CLIPBOARD -> {
+                    currentTab = MainTab.HOME
+                    subRoute = SubRoute.None
+                    mainViewModel.checkClipboardExplicitly(analyzeImmediately = true, downloadIfDirect = false)
+                }
+                ShortcutAction.OPEN_DOWNLOADS -> {
+                    currentTab = MainTab.DOWNLOADS
+                    subRoute = SubRoute.None
+                }
+                ShortcutAction.OPEN_LIBRARY -> {
+                    currentTab = MainTab.LIBRARY
+                    subRoute = SubRoute.None
+                }
+                ShortcutAction.OPEN_STUDIO -> {
+                    currentTab = MainTab.STUDIO
+                    subRoute = SubRoute.None
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(mainViewModel) {
+        mainViewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(libraryViewModel) {
+        libraryViewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    fun openToolByKey(key: String, uri: String? = null) {
+        subRoute = when (key) {
+            "inbox" -> SubRoute.SmartLinkInbox
+            "batch" -> SubRoute.BatchDownloadPro
+            "duplicates" -> SubRoute.Duplicates
+            "video" -> SubRoute.VideoEditor(uri)
+            "audio" -> SubRoute.AudioEditor(uri)
+            "photo" -> SubRoute.PhotoStudio(uri)
+            "phototovideo" -> SubRoute.PhotoToVideo(if (uri != null) listOf(uri) else emptyList())
+            "subtitle" -> SubRoute.SubtitleStudio
+            "ai" -> SubRoute.AiStudio
+            "projects" -> SubRoute.Projects
+            "stats" -> SubRoute.Stats
+            "backup" -> SubRoute.Backup
+            "automation" -> SubRoute.Automation
+            "notifications" -> SubRoute.Notifications
+            "settings" -> SubRoute.Settings
+            else -> SubRoute.None
+        }
+    }
+
+    VidiohatakTheme(preferences = preferences) {
+        if (showSplash) {
+            SplashScreen(onFinished = { showSplash = false })
+            return@VidiohatakTheme
+        }
+
+        pendingCellularPrompt?.let { actionDesc ->
+            CellularConsentDialog(
+                actionDescription = actionDesc,
+                onProceedCellular = { mainViewModel.confirmCellularDownload(proceedNowOnCellular = true) },
+                onSwitchToWifiOnly = { mainViewModel.confirmCellularDownload(proceedNowOnCellular = false) },
+                onDismiss = mainViewModel::dismissCellularPrompt
+            )
+        }
+
+        if (showMediaAnalyzer) {
+            SmartMediaAnalyzerSheet(
+                analysis = activeMediaAnalysis,
+                isLoading = isAnalyzingMedia,
+                onDismiss = mainViewModel::dismissMediaAnalyzerSheet,
+                onStartDownload = { analysis, quality, audio, priority ->
+                    mainViewModel.startSmartDownload(analysis, quality, audio, priority)
+                    currentTab = MainTab.DOWNLOADS
+                    subRoute = SubRoute.None
+                }
+            )
+        }
+
+        if (showInspector && activeReport != null) {
+            LinkInspectorModal(
+                report = activeReport!!,
+                isLoading = isAnalyzingLink,
+                onDismiss = mainViewModel::dismissInspectorSheet,
+                onDownload = { report ->
+                    mainViewModel.dismissInspectorSheet()
+                    mainViewModel.openSmartMediaAnalyzerFromReport(report)
+                },
+                onOpenQualitySelector = { report ->
+                    mainViewModel.dismissInspectorSheet()
+                    mainViewModel.openSmartMediaAnalyzerFromReport(report)
+                },
+                onPlayDirect = { uri, title, isAudio ->
+                    mainViewModel.dismissInspectorSheet()
+                    subRoute = SubRoute.Player(uri, title, isAudio)
+                },
+                onAnalyzeWithAi = { report ->
+                    mainViewModel.dismissInspectorSheet()
+                    mainViewModel.runAiQuery(
+                        "حلل تفاصيل هذا الرابط واقترح أفضل أسلوب تعامل قانوني واحترافي معه:\nالعنوان: ${report.title}\nالمنصة: ${report.platform.labelAr}\nالنوع: ${report.contentType.labelAr}\nالرابط: ${report.finalUrl}",
+                        deepThinking = true
+                    )
+                    subRoute = SubRoute.AiStudio
+                }
+            )
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavigationRail = maxWidth >= 700.dp
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    if (subRoute == SubRoute.None) {
+                        TopAppBar(
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    VidiohatakLogoMark(size = 32.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "فيديوهاتك",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { subRoute = SubRoute.SmartLinkInbox },
+                                    modifier = Modifier.testTag("topbar_inbox_button")
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (inboxPendingCount > 0) {
+                                                Badge { Text(inboxPendingCount.toString()) }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Inbox, contentDescription = "صندوق الروابط الذكي")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { subRoute = SubRoute.Projects },
+                                    modifier = Modifier.testTag("topbar_projects_button")
+                                ) {
+                                    Icon(Icons.Default.FolderCopy, contentDescription = "المشروعات")
+                                }
+                                IconButton(
+                                    onClick = { subRoute = SubRoute.Notifications },
+                                    modifier = Modifier.testTag("topbar_notifications_button")
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadCount > 0) {
+                                                Badge { Text(unreadCount.toString()) }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Notifications, contentDescription = "الإشعارات")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { subRoute = SubRoute.Settings },
+                                    modifier = Modifier.testTag("topbar_settings_button")
+                                ) {
+                                    Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            )
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (subRoute == SubRoute.None && !useNavigationRail) {
+                        NavigationBar {
+                            MainTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (subRoute == SubRoute.None && useNavigationRail) {
+                        NavigationRail {
+                            MainTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (val route = subRoute) {
+                            SubRoute.None -> when (currentTab) {
+                                MainTab.HOME -> HomeScreen(
+                                    viewModel = mainViewModel,
+                                    preferences = preferences,
+                                    onOpenDownloads = { currentTab = MainTab.DOWNLOADS },
+                                    onOpenLibrary = { currentTab = MainTab.LIBRARY },
+                                    onOpenPlayer = { uri, title, isAudio ->
+                                        subRoute = SubRoute.Player(uri, title, isAudio)
+                                    },
+                                    onOpenTool = { key -> openToolByKey(key) },
+                                    onShowMessage = { msg ->
+                                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                )
+                                MainTab.DOWNLOADS -> DownloadsScreen(
+                                    viewModel = mainViewModel,
+                                    onPlayFile = { uri, title, isAudio ->
+                                        subRoute = SubRoute.Player(uri, title, isAudio)
+                                    },
+                                    onOpenBatchDownload = { subRoute = SubRoute.BatchDownloadPro }
+                                )
+                                MainTab.LIBRARY -> PersonalMediaLibraryScreen(
+                                    libraryViewModel = libraryViewModel,
+                                    onPlayMedia = { uri, title, isAudio, playlistId ->
+                                        subRoute = SubRoute.Player(uri, title, isAudio, playlistId)
+                                    },
+                                    onEditInStudio = { tool, uri -> openToolByKey(tool, uri) },
+                                    onOpenDuplicates = { subRoute = SubRoute.Duplicates }
+                                )
+                                MainTab.STUDIO -> StudioHubScreen(
+                                    onOpenTool = { key -> openToolByKey(key) }
+                                )
+                            }
+                            SubRoute.SmartLinkInbox -> SmartLinkInboxScreen(
+                                viewModel = mainViewModel,
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.BatchDownloadPro -> BatchDownloadProScreen(
+                                viewModel = mainViewModel,
+                                onOpenDownloads = {
+                                    currentTab = MainTab.DOWNLOADS
+                                    subRoute = SubRoute.None
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Duplicates -> DuplicateIntelligenceScreen(
+                                libraryViewModel = libraryViewModel,
+                                onPlayMedia = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.Player -> UltimatePlayerScreen(
+                                mediaUri = route.uri,
+                                title = route.title,
+                                isAudioOnly = route.isAudio,
+                                playlistId = route.playlistId,
+                                libraryViewModel = libraryViewModel,
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.VideoEditor -> VideoStudioScreen(
+                                initialUri = route.uri,
+                                viewModel = videoStudioViewModel,
+                                onPlayExportedVideo = { uri, title ->
+                                    subRoute = SubRoute.Player(uri, title, false)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.AudioEditor -> AudioEditorScreen(
+                                initialUri = route.uri,
+                                viewModel = mainViewModel,
+                                mediaInspector = mediaInspector,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.PhotoStudio -> PhotoEditingStudioScreen(
+                                initialUri = route.uri,
+                                viewModel = photoStudioViewModel,
+                                onOpenPhotoToVideo = { uris -> subRoute = SubRoute.PhotoToVideo(uris) },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.PhotoToVideo -> PhotoToVideoStudioScreen(
+                                initialUris = route.initialUris,
+                                viewModel = photoStudioViewModel,
+                                onPlayExportedVideo = { uri, title ->
+                                    subRoute = SubRoute.Player(uri, title, false)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.SubtitleStudio -> SubtitleStudioScreen(
+                                viewModel = mainViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.AiStudio -> AiStudioScreen(
+                                viewModel = mainViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Projects -> ProjectsScreen(
+                                viewModel = mainViewModel,
+                                onPlayOutput = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Stats -> StatsScreen(
+                                viewModel = mainViewModel,
+                                mediaInspector = mediaInspector,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Backup -> BackupAndSecurityScreen(
+                                viewModel = mainViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Automation -> AutomationScreen(
+                                viewModel = mainViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Notifications -> NotificationsScreen(
+                                viewModel = mainViewModel,
+                                notificationManager = notificationManager,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.Settings -> SettingsScreen(
+                                settingsViewModel = settingsViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
