@@ -3,7 +3,11 @@ package com.example
 import android.app.Application
 import android.content.Context
 import com.vidiohatak.ai.VidiohatakAiService
+import com.vidiohatak.audioeditor.AndroidTtsSynthesizer
+import com.vidiohatak.audioeditor.AudioFormatExporter
+import com.vidiohatak.audioeditor.AudioPcmPreviewPlayer
 import com.vidiohatak.audioeditor.AudioProcessor
+import com.vidiohatak.audioeditor.ProAudioRecorder
 import com.vidiohatak.automation.AutomationDependencies
 import com.vidiohatak.automation.AutomationManager
 import com.vidiohatak.backup.BackupManager
@@ -96,6 +100,10 @@ class AppContainer(context: Context) {
     val videoStudioEngine = VideoStudioEngine(appContext, storageManager)
     val voiceoverRecorder = VoiceoverRecorder(appContext, storageManager)
     val audioProcessor = AudioProcessor(appContext, storageManager)
+    val audioFormatExporter = AudioFormatExporter(appContext, storageManager)
+    val proAudioRecorder = ProAudioRecorder(storageManager, audioFormatExporter)
+    val ttsSynthesizer = AndroidTtsSynthesizer(appContext, storageManager, audioFormatExporter)
+    val audioPreviewPlayer = AudioPcmPreviewPlayer()
     val photoProcessor = PhotoProcessor(appContext, storageManager)
     val photoToVideoEngine = PhotoToVideoEngine(appContext, storageManager)
     val subtitleProcessor = SubtitleProcessor(storageManager)

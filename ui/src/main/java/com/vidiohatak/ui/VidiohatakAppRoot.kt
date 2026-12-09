@@ -67,7 +67,6 @@ import com.vidiohatak.ui.components.LinkInspectorModal
 import com.vidiohatak.ui.components.SmartMediaAnalyzerSheet
 import com.vidiohatak.ui.components.VidiohatakLogoMark
 import com.vidiohatak.ui.screens.AiStudioScreen
-import com.vidiohatak.ui.screens.AudioEditorScreen
 import com.vidiohatak.ui.screens.AutomationScreen
 import com.vidiohatak.ui.screens.BackupAndSecurityScreen
 import com.vidiohatak.ui.screens.BatchDownloadProScreen
@@ -84,10 +83,12 @@ import com.vidiohatak.ui.screens.StatsScreen
 import com.vidiohatak.ui.screens.StudioHubScreen
 import com.vidiohatak.ui.screens.SubtitleStudioScreen
 import com.vidiohatak.ui.screens.UltimatePlayerScreen
+import com.vidiohatak.ui.screens.audiostudio.AudioStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoEditingStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoToVideoStudioScreen
 import com.vidiohatak.ui.screens.videostudio.VideoStudioScreen
 import com.vidiohatak.ui.theme.VidiohatakTheme
+import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
@@ -133,6 +134,7 @@ fun VidiohatakAppRoot(
     libraryViewModel: LibraryAndPlayerViewModel,
     videoStudioViewModel: VideoStudioViewModel,
     photoStudioViewModel: PhotoStudioViewModel,
+    audioStudioViewModel: AudioStudioViewModel,
     settingsViewModel: SettingsViewModel,
     mediaInspector: MediaInspector,
     storageManager: StorageWorkspaceManager,
@@ -491,10 +493,27 @@ fun VidiohatakAppRoot(
                                 },
                                 onBack = { subRoute = SubRoute.None }
                             )
-                            is SubRoute.AudioEditor -> AudioEditorScreen(
+                            is SubRoute.AudioEditor -> AudioStudioScreen(
                                 initialUri = route.uri,
-                                viewModel = mainViewModel,
-                                mediaInspector = mediaInspector,
+                                viewModel = audioStudioViewModel,
+                                onPlayExportedAudio = { uri, title ->
+                                    subRoute = SubRoute.Player(uri, title, true)
+                                },
+                                onInsertRecordingIntoVideo = { uri ->
+                                    videoStudioViewModel.updateAudio { track ->
+                                        track.copy(
+                                            voiceoverUri = uri,
+                                            voiceoverTitle = "تسجيل استوديو الصوت"
+                                        )
+                                    }
+                                    subRoute = SubRoute.VideoEditor()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("تم إدراج التسجيل الصوتي في مسار التعليق باستوديو الفيديو")
+                                    }
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
                                 onBack = { subRoute = SubRoute.None }
                             )
                             is SubRoute.PhotoStudio -> PhotoEditingStudioScreen(

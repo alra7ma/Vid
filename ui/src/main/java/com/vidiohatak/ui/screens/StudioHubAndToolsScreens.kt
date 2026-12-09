@@ -165,8 +165,8 @@ fun StudioHubScreen(
                         )
                         StudioToolRow(
                             icon = Icons.Default.GraphicEq,
-                            title = "استوديو الصوت",
-                            subtitle = "استخراج المسار الصوتي من الفيديو أو قص المقاطع الصوتية بصيغة M4A",
+                            title = "استوديو الصوت الاحترافي (Audio Studio)",
+                            subtitle = "استخراج من الفيديو، تحويل M4A/MP3/WAV/AAC/FLAC، تحرير +26 مؤثراً، مسجل احترافي، ماسترنج، وTTS",
                             tag = "tool_audio_card",
                             onClick = { onOpenTool("audio") }
                         )

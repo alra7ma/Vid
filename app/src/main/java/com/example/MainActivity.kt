@@ -15,6 +15,7 @@ import com.vidiohatak.platform.SharedLinkPayload
 import com.vidiohatak.platform.ShortcutAction
 import com.vidiohatak.settings.SettingsViewModel
 import com.vidiohatak.ui.VidiohatakAppRoot
+import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
@@ -141,12 +142,31 @@ class MainActivity : ComponentActivity() {
             }
         )[PhotoStudioViewModel::class.java]
 
+        val audioStudioViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return AudioStudioViewModel(
+                        appContext = applicationContext,
+                        formatExporter = container.audioFormatExporter,
+                        proRecorder = container.proAudioRecorder,
+                        ttsSynthesizer = container.ttsSynthesizer,
+                        previewPlayer = container.audioPreviewPlayer,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager
+                    ) as T
+                }
+            }
+        )[AudioStudioViewModel::class.java]
+
         setContent {
             VidiohatakAppRoot(
                 mainViewModel = mainViewModel,
                 libraryViewModel = libraryViewModel,
                 videoStudioViewModel = videoStudioViewModel,
                 photoStudioViewModel = photoStudioViewModel,
+                audioStudioViewModel = audioStudioViewModel,
                 settingsViewModel = settingsViewModel,
                 mediaInspector = container.mediaInspector,
                 storageManager = container.storageManager,
