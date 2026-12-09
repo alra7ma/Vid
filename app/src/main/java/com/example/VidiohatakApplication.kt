@@ -7,7 +7,11 @@ import com.vidiohatak.audioeditor.AndroidTtsSynthesizer
 import com.vidiohatak.audioeditor.AudioFormatExporter
 import com.vidiohatak.audioeditor.AudioPcmPreviewPlayer
 import com.vidiohatak.audioeditor.AudioProcessor
+import com.vidiohatak.audioeditor.AudioSeparationEngine
+import com.vidiohatak.audioeditor.ExternalAudioSeparationClient
+import com.vidiohatak.audioeditor.OnnxModelManager
 import com.vidiohatak.audioeditor.ProAudioRecorder
+import com.vidiohatak.audioeditor.StemMixerAndExporter
 import com.vidiohatak.automation.AutomationDependencies
 import com.vidiohatak.automation.AutomationManager
 import com.vidiohatak.backup.BackupManager
@@ -104,6 +108,10 @@ class AppContainer(context: Context) {
     val proAudioRecorder = ProAudioRecorder(storageManager, audioFormatExporter)
     val ttsSynthesizer = AndroidTtsSynthesizer(appContext, storageManager, audioFormatExporter)
     val audioPreviewPlayer = AudioPcmPreviewPlayer()
+    val onnxModelManager = OnnxModelManager(appContext, storageManager, okHttpClient)
+    val audioSeparationEngine = AudioSeparationEngine(appContext, storageManager, onnxModelManager)
+    val stemMixerAndExporter = StemMixerAndExporter(appContext, storageManager, audioFormatExporter)
+    val externalAudioSeparationClient = ExternalAudioSeparationClient(appContext, storageManager, okHttpClient)
     val photoProcessor = PhotoProcessor(appContext, storageManager)
     val photoToVideoEngine = PhotoToVideoEngine(appContext, storageManager)
     val subtitleProcessor = SubtitleProcessor(storageManager)

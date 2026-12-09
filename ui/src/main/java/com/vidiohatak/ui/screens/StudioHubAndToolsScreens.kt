@@ -171,6 +171,13 @@ fun StudioHubScreen(
                             onClick = { onOpenTool("audio") }
                         )
                         StudioToolRow(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "فصل الغناء والذكاء الصوتي (AI Separation)",
+                            subtitle = "فصل الغناء والآلات عبر نماذج ONNX، مازج المسارات، وAudio Intelligence (BPM والصمت والتكرارات)",
+                            tag = "tool_audio_separation_card",
+                            onClick = { onOpenTool("audioseparation") }
+                        )
+                        StudioToolRow(
                             icon = Icons.Default.PhotoFilter,
                             title = "استوديو الصور المتقدم",
                             subtitle = "قص، تدوير، قلب، تحسين وتلوين، إزالة وتغيير الخلفية، كولاج، أغلفة فيديو، وذكاء اصطناعي",

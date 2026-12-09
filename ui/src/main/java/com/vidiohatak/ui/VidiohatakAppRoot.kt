@@ -86,8 +86,10 @@ import com.vidiohatak.ui.screens.UltimatePlayerScreen
 import com.vidiohatak.ui.screens.audiostudio.AudioStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoEditingStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoToVideoStudioScreen
+import com.vidiohatak.ui.screens.separation.AudioSeparationScreen
 import com.vidiohatak.ui.screens.videostudio.VideoStudioScreen
 import com.vidiohatak.ui.theme.VidiohatakTheme
+import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
@@ -115,6 +117,7 @@ sealed interface SubRoute {
     data class Player(val uri: String, val title: String, val isAudio: Boolean, val playlistId: String? = null) : SubRoute
     data class VideoEditor(val uri: String? = null) : SubRoute
     data class AudioEditor(val uri: String? = null) : SubRoute
+    data class AudioSeparation(val uri: String? = null) : SubRoute
     data class PhotoStudio(val uri: String? = null) : SubRoute
     data class PhotoToVideo(val initialUris: List<String> = emptyList()) : SubRoute
     data object SubtitleStudio : SubRoute
@@ -135,6 +138,7 @@ fun VidiohatakAppRoot(
     videoStudioViewModel: VideoStudioViewModel,
     photoStudioViewModel: PhotoStudioViewModel,
     audioStudioViewModel: AudioStudioViewModel,
+    audioSeparationViewModel: AudioSeparationViewModel,
     settingsViewModel: SettingsViewModel,
     mediaInspector: MediaInspector,
     storageManager: StorageWorkspaceManager,
@@ -229,6 +233,7 @@ fun VidiohatakAppRoot(
             "duplicates" -> SubRoute.Duplicates
             "video" -> SubRoute.VideoEditor(uri)
             "audio" -> SubRoute.AudioEditor(uri)
+            "audioseparation" -> SubRoute.AudioSeparation(uri)
             "photo" -> SubRoute.PhotoStudio(uri)
             "phototovideo" -> SubRoute.PhotoToVideo(if (uri != null) listOf(uri) else emptyList())
             "subtitle" -> SubRoute.SubtitleStudio
@@ -510,6 +515,20 @@ fun VidiohatakAppRoot(
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar("تم إدراج التسجيل الصوتي في مسار التعليق باستوديو الفيديو")
                                     }
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.AudioSeparation -> AudioSeparationScreen(
+                                initialUri = route.uri,
+                                viewModel = audioSeparationViewModel,
+                                onPlayMedia = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
+                                },
+                                onOpenInAudioStudio = { uri ->
+                                    subRoute = SubRoute.AudioEditor(uri)
                                 },
                                 onShowMessage = { msg ->
                                     coroutineScope.launch { snackbarHostState.showSnackbar(msg) }

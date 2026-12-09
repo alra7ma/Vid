@@ -15,6 +15,7 @@ import com.vidiohatak.platform.SharedLinkPayload
 import com.vidiohatak.platform.ShortcutAction
 import com.vidiohatak.settings.SettingsViewModel
 import com.vidiohatak.ui.VidiohatakAppRoot
+import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
@@ -160,6 +161,25 @@ class MainActivity : ComponentActivity() {
             }
         )[AudioStudioViewModel::class.java]
 
+        val audioSeparationViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return AudioSeparationViewModel(
+                        appContext = applicationContext,
+                        modelManager = container.onnxModelManager,
+                        separationEngine = container.audioSeparationEngine,
+                        stemMixer = container.stemMixerAndExporter,
+                        externalClient = container.externalAudioSeparationClient,
+                        previewPlayer = container.audioPreviewPlayer,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager
+                    ) as T
+                }
+            }
+        )[AudioSeparationViewModel::class.java]
+
         setContent {
             VidiohatakAppRoot(
                 mainViewModel = mainViewModel,
@@ -167,6 +187,7 @@ class MainActivity : ComponentActivity() {
                 videoStudioViewModel = videoStudioViewModel,
                 photoStudioViewModel = photoStudioViewModel,
                 audioStudioViewModel = audioStudioViewModel,
+                audioSeparationViewModel = audioSeparationViewModel,
                 settingsViewModel = settingsViewModel,
                 mediaInspector = container.mediaInspector,
                 storageManager = container.storageManager,

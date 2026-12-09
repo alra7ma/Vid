@@ -24,4 +24,6 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.androidx.media3.common)
+  implementation(libs.okhttp)
+  implementation(libs.onnxruntime.android)
 }
