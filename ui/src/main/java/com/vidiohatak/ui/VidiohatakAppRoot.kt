@@ -83,18 +83,24 @@ import com.vidiohatak.ui.screens.StatsScreen
 import com.vidiohatak.ui.screens.StudioHubScreen
 import com.vidiohatak.ui.screens.SubtitleStudioScreen
 import com.vidiohatak.ui.screens.UltimatePlayerScreen
+import com.vidiohatak.ui.screens.aicreator.AiVideoCreatorScreen
 import com.vidiohatak.ui.screens.audiostudio.AudioStudioScreen
+import com.vidiohatak.ui.screens.multitrack.MultiTrackStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoEditingStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoToVideoStudioScreen
 import com.vidiohatak.ui.screens.separation.AudioSeparationScreen
 import com.vidiohatak.ui.screens.videostudio.VideoStudioScreen
+import com.vidiohatak.ui.screens.visuallab.VideoEnhancementLabScreen
 import com.vidiohatak.ui.theme.VidiohatakTheme
+import com.vidiohatak.ui.viewmodel.AiVideoCreatorViewModel
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
+import com.vidiohatak.ui.viewmodel.VisualLabViewModel
 import kotlinx.coroutines.launch
 
 enum class MainTab(
@@ -120,6 +126,13 @@ sealed interface SubRoute {
     data class AudioSeparation(val uri: String? = null) : SubRoute
     data class PhotoStudio(val uri: String? = null) : SubRoute
     data class PhotoToVideo(val initialUris: List<String> = emptyList()) : SubRoute
+    data class VisualLab(
+        val uri: String? = null,
+        val isVideo: Boolean = true,
+        val initialTabIndex: Int = 0
+    ) : SubRoute
+    data class MultiTrackStudio(val uri: String? = null) : SubRoute
+    data class AiVideoCreator(val uri: String? = null) : SubRoute
     data object SubtitleStudio : SubRoute
     data object AiStudio : SubRoute
     data object Projects : SubRoute
@@ -139,6 +152,9 @@ fun VidiohatakAppRoot(
     photoStudioViewModel: PhotoStudioViewModel,
     audioStudioViewModel: AudioStudioViewModel,
     audioSeparationViewModel: AudioSeparationViewModel,
+    visualLabViewModel: VisualLabViewModel,
+    multiTrackViewModel: MultiTrackStudioViewModel,
+    aiVideoCreatorViewModel: AiVideoCreatorViewModel,
     settingsViewModel: SettingsViewModel,
     mediaInspector: MediaInspector,
     storageManager: StorageWorkspaceManager,
@@ -236,6 +252,12 @@ fun VidiohatakAppRoot(
             "audioseparation" -> SubRoute.AudioSeparation(uri)
             "photo" -> SubRoute.PhotoStudio(uri)
             "phototovideo" -> SubRoute.PhotoToVideo(if (uri != null) listOf(uri) else emptyList())
+            "visuallab" -> SubRoute.VisualLab(uri, isVideo = true, initialTabIndex = 0)
+            "visualisolation" -> SubRoute.VisualLab(uri, isVideo = true, initialTabIndex = 1)
+            "motionprivacy" -> SubRoute.VisualLab(uri, isVideo = true, initialTabIndex = 2)
+            "imageai" -> SubRoute.VisualLab(uri, isVideo = false, initialTabIndex = 3)
+            "multitrack" -> SubRoute.MultiTrackStudio(uri)
+            "aicreator" -> SubRoute.AiVideoCreator(uri)
             "subtitle" -> SubRoute.SubtitleStudio
             "ai" -> SubRoute.AiStudio
             "projects" -> SubRoute.Projects
@@ -276,10 +298,11 @@ fun VidiohatakAppRoot(
             )
         }
 
-        if (showInspector && activeReport != null) {
-            LinkInspectorModal(
-                report = activeReport!!,
-                isLoading = isAnalyzingLink,
+        if (showInspector) {
+            activeReport?.let { currentReport ->
+                LinkInspectorModal(
+                    report = currentReport,
+                    isLoading = isAnalyzingLink,
                 onDismiss = mainViewModel::dismissInspectorSheet,
                 onDownload = { report ->
                     mainViewModel.dismissInspectorSheet()
@@ -302,6 +325,7 @@ fun VidiohatakAppRoot(
                     subRoute = SubRoute.AiStudio
                 }
             )
+            }
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -549,6 +573,45 @@ fun VidiohatakAppRoot(
                                 viewModel = photoStudioViewModel,
                                 onPlayExportedVideo = { uri, title ->
                                     subRoute = SubRoute.Player(uri, title, false)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.VisualLab -> VideoEnhancementLabScreen(
+                                initialUri = route.uri,
+                                initialIsVideo = route.isVideo,
+                                initialTabIndex = route.initialTabIndex,
+                                viewModel = visualLabViewModel,
+                                onPlayExportedMedia = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.MultiTrackStudio -> MultiTrackStudioScreen(
+                                initialUri = route.uri,
+                                viewModel = multiTrackViewModel,
+                                onPlayExportedVideo = { uri, title ->
+                                    subRoute = SubRoute.Player(uri, title, false)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.AiVideoCreator -> AiVideoCreatorScreen(
+                                initialUri = route.uri,
+                                viewModel = aiVideoCreatorViewModel,
+                                onOpenInMultiTrack = { projectState ->
+                                    multiTrackViewModel.loadExternalProject(projectState)
+                                    subRoute = SubRoute.MultiTrackStudio()
+                                },
+                                onPlayExportedMedia = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
                                 },
                                 onShowMessage = { msg ->
                                     coroutineScope.launch { snackbarHostState.showSnackbar(msg) }

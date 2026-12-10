@@ -58,6 +58,7 @@ import com.vidiohatak.domain.SlideshowTemplate
 import com.vidiohatak.domain.VideoAspectPreset
 import com.vidiohatak.domain.VoiceoverPurpose
 import com.vidiohatak.photostudio.ResolutionSupportInfo
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -102,7 +103,7 @@ fun TimingAndKenBurnsPanel(
                 }
             }
             Slider(
-                value = (activeDurMs / 1000f).coerceIn(1f, 15f),
+                value = SliderSafety.safeSliderValue(activeDurMs / 1000f, 1f..15f),
                 onValueChange = { secs ->
                     val ms = (secs * 1000f).roundToLong()
                     if (project.useUnifiedDuration) {
@@ -132,7 +133,7 @@ fun TimingAndKenBurnsPanel(
                 if (selectedSlide.kenBurns.type == KenBurnsEffectType.CUSTOM) {
                     Text("التكبير البدائي (${Formatters.wrapLtr("%.2fx".format(selectedSlide.kenBurns.startScale))})")
                     Slider(
-                        value = selectedSlide.kenBurns.startScale,
+                        value = SliderSafety.safeSliderValue(selectedSlide.kenBurns.startScale, 1.0f..1.6f),
                         onValueChange = { s ->
                             viewModel.updateSlide(selectedSlide.id) { it.copy(kenBurns = it.kenBurns.copy(startScale = s)) }
                         },
@@ -140,7 +141,7 @@ fun TimingAndKenBurnsPanel(
                     )
                     Text("التكبير النهائي (${Formatters.wrapLtr("%.2fx".format(selectedSlide.kenBurns.endScale))})")
                     Slider(
-                        value = selectedSlide.kenBurns.endScale,
+                        value = SliderSafety.safeSliderValue(selectedSlide.kenBurns.endScale, 1.0f..1.6f),
                         onValueChange = { e ->
                             viewModel.updateSlide(selectedSlide.id) { it.copy(kenBurns = it.kenBurns.copy(endScale = e)) }
                         },
@@ -148,7 +149,7 @@ fun TimingAndKenBurnsPanel(
                     )
                     Text("نقطة النهاية أفقياً (${Formatters.wrapLtr("${(selectedSlide.kenBurns.endX * 100).roundToInt()}%")})")
                     Slider(
-                        value = selectedSlide.kenBurns.endX,
+                        value = SliderSafety.safeSliderValue(selectedSlide.kenBurns.endX, 0.1f..0.9f),
                         onValueChange = { ex ->
                             viewModel.updateSlide(selectedSlide.id) { it.copy(kenBurns = it.kenBurns.copy(endX = ex)) }
                         },
@@ -208,7 +209,7 @@ fun TransitionsPanel(
             }
             Text("مدة الانتقال (${Formatters.wrapLtr("${activeDur} ms")})")
             Slider(
-                value = activeDur.toFloat(),
+                value = SliderSafety.safeSliderValue(activeDur.toFloat(), 250f..2000f),
                 onValueChange = { ms ->
                     if (project.useUnifiedTransition) {
                         viewModel.updateSlideshow { it.copy(unifiedTransitionDurationMs = ms.roundToLong()) }
@@ -281,23 +282,27 @@ fun MusicAndSyncPanel(project: SlideshowProjectState, viewModel: PhotoStudioView
             if (project.music.uri != null) {
                 Text("الملف: ${project.music.title ?: "مقطع موسيقي"} (${Formatters.wrapLtr(Formatters.formatDurationMs(project.music.sourceDurationMs))})")
                 val maxDur = project.music.sourceDurationMs.coerceAtLeast(2000L).toFloat()
-                val startF = project.music.trimStartMs.toFloat().coerceIn(0f, maxDur)
-                val endF = (if (project.music.trimEndMs > 0L) project.music.trimEndMs.toFloat() else maxDur).coerceIn(startF, maxDur)
+                val musicBounds = SliderSafety.safeSliderRange(0f, maxDur)
+                val safeRange = SliderSafety.safeClosedRange(
+                    project.music.trimStartMs.toFloat(),
+                    if (project.music.trimEndMs > 0L) project.music.trimEndMs.toFloat() else maxDur,
+                    musicBounds
+                )
 
-                Text("قص الصوت: ${Formatters.wrapLtr("${Formatters.formatDurationMs(startF.toLong())} - ${Formatters.formatDurationMs(endF.toLong())}")}")
+                Text("قص الصوت: ${Formatters.wrapLtr("${Formatters.formatDurationMs(safeRange.start.toLong())} - ${Formatters.formatDurationMs(safeRange.endInclusive.toLong())}")}")
                 RangeSlider(
-                    value = startF..endF,
+                    value = safeRange,
                     onValueChange = { r ->
                         viewModel.updateSlideshow {
                             it.copy(music = it.music.copy(trimStartMs = r.start.toLong(), trimEndMs = r.endInclusive.toLong()))
                         }
                     },
-                    valueRange = 0f..maxDur
+                    valueRange = musicBounds
                 )
 
                 Text("مستوى صوت الموسيقى (${Formatters.wrapLtr("${(project.music.volume * 100).roundToInt()}%")})")
                 Slider(
-                    value = project.music.volume,
+                    value = SliderSafety.safeSliderValue(project.music.volume, 0f..1.2f),
                     onValueChange = { v -> viewModel.updateSlideshow { it.copy(music = it.music.copy(volume = v)) } },
                     valueRange = 0f..1.2f
                 )
@@ -320,7 +325,7 @@ fun MusicAndSyncPanel(project: SlideshowProjectState, viewModel: PhotoStudioView
 
                 Text("دخول وخروج تدريجي (${Formatters.wrapLtr("${project.music.fadeInMs}ms / ${project.music.fadeOutMs}ms")})")
                 Slider(
-                    value = project.music.fadeInMs.toFloat(),
+                    value = SliderSafety.safeSliderValue(project.music.fadeInMs.toFloat(), 0f..3000f),
                     onValueChange = { f -> viewModel.updateSlideshow { it.copy(music = it.music.copy(fadeInMs = f.toLong(), fadeOutMs = f.toLong())) } },
                     valueRange = 0f..3000f
                 )
@@ -359,11 +364,12 @@ fun VoiceoverMultiTrackPanel(
                     )
                 }
             }
+            val voStartRange = SliderSafety.safeSliderRange(0f, project.totalDurationMs.coerceAtLeast(5000L).toFloat())
             Text("زمن البدء (${Formatters.wrapLtr(Formatters.formatDurationMs(startOffsetMs.toLong()))})")
             Slider(
-                value = startOffsetMs,
+                value = SliderSafety.safeSliderValue(startOffsetMs, voStartRange),
                 onValueChange = { startOffsetMs = it },
-                valueRange = 0f..project.totalDurationMs.coerceAtLeast(5000L).toFloat()
+                valueRange = voStartRange
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
@@ -411,7 +417,7 @@ fun VoiceoverMultiTrackPanel(
                         }
                         Text("مستوى الصوت (${Formatters.wrapLtr("${(vo.volume * 100).roundToInt()}%")})", style = MaterialTheme.typography.labelSmall)
                         Slider(
-                            value = vo.volume,
+                            value = SliderSafety.safeSliderValue(vo.volume, 0.2f..2.0f),
                             onValueChange = { v ->
                                 viewModel.updateSlideshow { s ->
                                     s.copy(voiceovers = s.voiceovers.map { if (it.id == vo.id) it.copy(volume = v) else it })

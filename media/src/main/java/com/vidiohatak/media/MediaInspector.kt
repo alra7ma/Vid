@@ -16,6 +16,12 @@ import kotlinx.coroutines.withContext
 class MediaInspector(private val context: Context) {
 
     suspend fun inspectMedia(uri: Uri): AppResult<MediaInspectionReport> = withContext(Dispatchers.IO) {
+        if (uri.scheme == "file") {
+            val filePath = uri.path
+            if (filePath.isNullOrBlank() || !java.io.File(filePath).exists()) {
+                return@withContext AppResult.Error("ملف الوسائط غير موجود على الجهاز.")
+            }
+        }
         val retriever = MediaMetadataRetriever()
         val extractor = MediaExtractor()
         try {

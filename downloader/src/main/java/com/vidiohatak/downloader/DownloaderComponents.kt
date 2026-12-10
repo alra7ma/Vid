@@ -316,7 +316,7 @@ class DownloadController(
     }
 
     suspend fun pauseDownload(id: String) {
-        workManager.cancelUniqueWork(uniqueWorkName(id))
+        runCatching { workManager.cancelUniqueWork(uniqueWorkName(id)) }
         val current = downloadRepository.getDownloadById(id) ?: return
         downloadRepository.updateDetailedProgress(
             id = id,
@@ -334,7 +334,7 @@ class DownloadController(
         val all = downloadRepository.getAllDownloadsOnce()
         all.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
             .forEach { task ->
-                workManager.cancelUniqueWork(uniqueWorkName(task.id))
+                runCatching { workManager.cancelUniqueWork(uniqueWorkName(task.id)) }
                 downloadRepository.updateDetailedProgress(
                     id = task.id,
                     downloadedBytes = task.downloadedBytes,
@@ -381,7 +381,7 @@ class DownloadController(
     }
 
     suspend fun cancelTask(id: String) {
-        workManager.cancelUniqueWork(uniqueWorkName(id))
+        runCatching { workManager.cancelUniqueWork(uniqueWorkName(id)) }
         val current = downloadRepository.getDownloadById(id)
         cleanupTempFiles(current)
         downloadRepository.markCancelled(id)
@@ -390,7 +390,7 @@ class DownloadController(
 
     suspend fun cancelSelected(ids: Set<String>) {
         ids.forEach { id ->
-            workManager.cancelUniqueWork(uniqueWorkName(id))
+            runCatching { workManager.cancelUniqueWork(uniqueWorkName(id)) }
             val current = downloadRepository.getDownloadById(id)
             cleanupTempFiles(current)
             downloadRepository.markCancelled(id)
@@ -399,7 +399,7 @@ class DownloadController(
     }
 
     suspend fun cancelAndDelete(id: String) {
-        workManager.cancelUniqueWork(uniqueWorkName(id))
+        runCatching { workManager.cancelUniqueWork(uniqueWorkName(id)) }
         val current = downloadRepository.getDownloadById(id)
         cleanupTempFiles(current)
         current?.destinationPath?.let { path ->

@@ -49,6 +49,7 @@ import com.vidiohatak.domain.VideoSpeedConfig
 import com.vidiohatak.domain.VideoTransformConfig
 import com.vidiohatak.domain.VideoTransitionType
 import com.vidiohatak.domain.VideoVisualEffectsConfig
+import com.vidiohatak.ui.components.SliderSafety
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -84,7 +85,7 @@ fun TransitionsPanel(
                 }
                 Text("مدة انتقال الدخول: ${Formatters.wrapLtr("${inDur.roundToInt()} ms")}", style = MaterialTheme.typography.bodySmall)
                 Slider(
-                    value = inDur,
+                    value = SliderSafety.safeSliderValue(inDur, 250f..3000f),
                     onValueChange = { inDur = it },
                     valueRange = 250f..3000f,
                     onValueChangeFinished = {
@@ -108,7 +109,7 @@ fun TransitionsPanel(
                 }
                 Text("مدة انتقال الخروج: ${Formatters.wrapLtr("${outDur.roundToInt()} ms")}", style = MaterialTheme.typography.bodySmall)
                 Slider(
-                    value = outDur,
+                    value = SliderSafety.safeSliderValue(outDur, 250f..3000f),
                     onValueChange = { outDur = it },
                     valueRange = 250f..3000f,
                     onValueChangeFinished = {
@@ -148,7 +149,7 @@ fun SpeedAndReversePanel(
                     fontWeight = FontWeight.Bold
                 )
                 Slider(
-                    value = speed,
+                    value = SliderSafety.safeSliderValue(speed, 0.25f..4.0f),
                     onValueChange = { speed = it },
                     valueRange = 0.25f..4.0f,
                     onValueChangeFinished = {
@@ -199,12 +200,13 @@ fun SpeedAndReversePanel(
 
         ElevatedCard(shape = RoundedCornerShape(16.dp)) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val freezeRange = SliderSafety.safeSliderRange(100f, clip.trimmedSourceDurationMs.toFloat().coerceAtLeast(200f))
                 Text("تجميد الإطار وعكس الفيديو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("موضع تجميد الإطار: ${Formatters.wrapLtr(Formatters.formatDuration(freezePosMs.roundToLong()))}", style = MaterialTheme.typography.bodySmall)
                 Slider(
-                    value = freezePosMs.coerceIn(100f, clip.trimmedSourceDurationMs.toFloat().coerceAtLeast(200f)),
+                    value = SliderSafety.safeSliderValue(freezePosMs, freezeRange),
                     onValueChange = { freezePosMs = it },
-                    valueRange = 100f..clip.trimmedSourceDurationMs.toFloat().coerceAtLeast(200f)
+                    valueRange = freezeRange
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
@@ -462,15 +464,16 @@ private fun LabeledSlider(
     onValueChangeFinished: () -> Unit,
     valueLabel: String
 ) {
+    val safeRange = SliderSafety.safeSliderRange(range.start, range.endInclusive)
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodySmall)
             Text(valueLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
+            value = SliderSafety.safeSliderValue(value, safeRange),
             onValueChange = onValueChange,
-            valueRange = range,
+            valueRange = safeRange,
             onValueChangeFinished = onValueChangeFinished
         )
     }

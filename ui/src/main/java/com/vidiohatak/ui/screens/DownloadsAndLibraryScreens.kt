@@ -87,6 +87,7 @@ import com.vidiohatak.domain.MediaType
 import com.vidiohatak.ui.components.DownloadErrorLogDialog
 import com.vidiohatak.ui.components.DownloadSchedulerDialog
 import com.vidiohatak.ui.components.EmptyStatePanel
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 import java.io.File
 
@@ -466,7 +467,7 @@ private fun DownloadCenterTaskCard(
             if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.PAUSED) {
                 Spacer(Modifier.height(8.dp))
                 if (task.totalBytes > 0L) {
-                    LinearProgressIndicator(progress = { task.progressFraction }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { SliderSafety.safeProgressFraction(task.progressFraction) }, modifier = Modifier.fillMaxWidth())
                 } else if (task.status == DownloadStatus.DOWNLOADING) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }

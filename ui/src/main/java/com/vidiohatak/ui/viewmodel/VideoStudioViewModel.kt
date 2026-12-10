@@ -1,6 +1,7 @@
 package com.vidiohatak.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -31,6 +32,8 @@ import com.vidiohatak.videoeditor.VideoReverseAndFreezeProcessor
 import com.vidiohatak.videoeditor.VideoStudioEngine
 import com.vidiohatak.videoeditor.VoiceoverRecorder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -94,6 +97,28 @@ class VideoStudioViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _exportState.value = StudioExportState()
+        _events.tryEmit("حدث خطأ أثناء العملية: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+    }
+
+    private fun launchSafely(
+        resetExportOnFinish: Boolean = false,
+        block: suspend CoroutineScope.() -> Unit
+    ): Job = viewModelScope.launch(exceptionHandler) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            _events.tryEmit("تعذر تنفيذ العملية: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        } finally {
+            if (resetExportOnFinish) {
+                _exportState.value = StudioExportState()
+            }
+        }
+    }
+
     fun loadInitialUriIfNeeded(uriStr: String?) {
         if (uriStr.isNullOrBlank() || uriStr == loadedInitialUri) return
         loadedInitialUri = uriStr
@@ -133,15 +158,21 @@ class VideoStudioViewModel(
         isIntroOrOutro: Boolean = false
     ) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely {
             val newClips = mutableListOf<StudioTimelineClip>()
             for (uri in uris) {
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
                 val clip = buildClipFromUri(uri, isIntroOrOutro)
                 if (clip != null) newClips.add(clip)
             }
             if (newClips.isEmpty()) {
                 _events.tryEmit("تعذر قراءة الملفات المختارة.")
-                return@launch
+                return@launchSafely
             }
             commitChange { state ->
                 val updated = if (insertAtStart) newClips + state.clips else state.clips + newClips
@@ -158,7 +189,7 @@ class VideoStudioViewModel(
 
     private suspend fun buildClipFromUri(uri: Uri, isIntroOrOutro: Boolean): StudioTimelineClip? =
         withContext(Dispatchers.IO) {
-            val mime = appContext.contentResolver.getType(uri).orEmpty()
+            val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull().orEmpty()
             val pathLower = uri.toString().lowercase()
             val isImage = mime.startsWith("image/") ||
                 pathLower.endsWith(".png") || pathLower.endsWith(".jpg") ||
@@ -308,7 +339,7 @@ class VideoStudioViewModel(
         durationMs: Long,
         bgArgb: Int
     ) {
-        viewModelScope.launch {
+        launchSafely {
             when (val res = reverseAndFreezeProcessor.renderIntroOutroCard(title, subtitle, bgArgb)) {
                 is AppResult.Success -> {
                     val clip = StudioTimelineClip(
@@ -347,7 +378,7 @@ class VideoStudioViewModel(
             return
         }
         val absAtMs = (clip.trimStartMs + localOffsetMs).coerceIn(clip.trimStartMs + 100L, clip.trimEndMs - 100L)
-        viewModelScope.launch {
+        launchSafely {
             when (val res = reverseAndFreezeProcessor.extractFreezeFrameImage(Uri.parse(clip.sourceUri), absAtMs)) {
                 is AppResult.Success -> {
                     val safeFreezeDur = freezeDurationMs.coerceIn(500L, 8000L)
@@ -394,40 +425,47 @@ class VideoStudioViewModel(
             return
         }
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely {
             _exportState.value = StudioExportState(isProcessing = true, label = "جارٍ عكس الفيديو...", progress = 0f)
-            when (
-                val res = reverseAndFreezeProcessor.reverseVideoSegment(
-                    sourceUri = Uri.parse(clip.sourceUri),
-                    startMs = clip.trimStartMs,
-                    endMs = clip.trimEndMs
-                ) { p -> _exportState.value = _exportState.value.copy(progress = p) }
-            ) {
-                is AppResult.Success -> {
-                    val reversedReport = mediaInspector.inspectMedia(Uri.fromFile(res.data))
-                    val dur = (reversedReport as? AppResult.Success)?.data?.durationMs?.coerceAtLeast(500L)
-                        ?: clip.trimmedSourceDurationMs
-                    val reversedClip = clip.copy(
-                        id = UUID.randomUUID().toString(),
-                        sourceUri = Uri.fromFile(res.data).toString(),
-                        title = "${clip.title} (معكوس)",
-                        sourceDurationMs = dur,
-                        trimStartMs = 0L,
-                        trimEndMs = dur,
-                        hasAudio = false,
-                        speedConfig = clip.speedConfig.copy(isReversed = true)
-                    )
-                    commitChange { state ->
-                        state.copy(clips = state.clips.map { if (it.id == clipId) reversedClip else it })
+            try {
+                when (
+                    val res = reverseAndFreezeProcessor.reverseVideoSegment(
+                        sourceUri = Uri.parse(clip.sourceUri),
+                        startMs = clip.trimStartMs,
+                        endMs = clip.trimEndMs
+                    ) { p -> _exportState.value = _exportState.value.copy(progress = p) }
+                ) {
+                    is AppResult.Success -> {
+                        val reversedReport = mediaInspector.inspectMedia(Uri.fromFile(res.data))
+                        val dur = (reversedReport as? AppResult.Success)?.data?.durationMs?.coerceAtLeast(500L)
+                            ?: clip.trimmedSourceDurationMs
+                        val reversedClip = clip.copy(
+                            id = UUID.randomUUID().toString(),
+                            sourceUri = Uri.fromFile(res.data).toString(),
+                            title = "${clip.title} (معكوس)",
+                            sourceDurationMs = dur,
+                            trimStartMs = 0L,
+                            trimEndMs = dur,
+                            hasAudio = false,
+                            speedConfig = clip.speedConfig.copy(isReversed = true)
+                        )
+                        commitChange { state ->
+                            state.copy(clips = state.clips.map { if (it.id == clipId) reversedClip else it })
+                        }
+                        _selectedClipId.value = reversedClip.id
+                        _exportState.value = StudioExportState()
+                        _events.tryEmit("تم إنشاء المقطع المعكوس وإضافته للخط الزمني")
                     }
-                    _selectedClipId.value = reversedClip.id
-                    _exportState.value = StudioExportState()
-                    _events.tryEmit("تم إنشاء المقطع المعكوس وإضافته للخط الزمني")
+                    is AppResult.Error -> {
+                        _exportState.value = StudioExportState()
+                        _events.tryEmit(res.message)
+                    }
                 }
-                is AppResult.Error -> {
-                    _exportState.value = StudioExportState()
-                    _events.tryEmit(res.message)
-                }
+            } catch (_: CancellationException) {
+                _exportState.value = StudioExportState()
+            } catch (t: Throwable) {
+                _exportState.value = StudioExportState()
+                _events.tryEmit("تعذر عكس الفيديو: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
         }
     }
@@ -583,7 +621,7 @@ class VideoStudioViewModel(
         block: suspend (onProgress: (Float) -> Unit) -> AppResult<List<File>>
     ) {
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely {
             _exportState.value = StudioExportState(isProcessing = true, label = label, progress = 0f)
             try {
                 when (val res = block { p -> _exportState.value = _exportState.value.copy(progress = p) }) {
@@ -606,6 +644,9 @@ class VideoStudioViewModel(
                 }
             } catch (_: CancellationException) {
                 _exportState.value = StudioExportState()
+            } catch (t: Throwable) {
+                _exportState.value = StudioExportState()
+                _events.tryEmit("تعذر إتمام التصدير المتعدد: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
         }
     }
@@ -621,7 +662,7 @@ class VideoStudioViewModel(
             return
         }
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely {
             val label = if (mergeOnly) "جارٍ دمج المقاطع وتوحيد الأبعاد والصوت..." else "جارٍ تصدير الفيديو النهائي..."
             _exportState.value = StudioExportState(isProcessing = true, label = label, progress = 0f)
             try {
@@ -653,6 +694,9 @@ class VideoStudioViewModel(
                 }
             } catch (_: CancellationException) {
                 _exportState.value = StudioExportState()
+            } catch (t: Throwable) {
+                _exportState.value = StudioExportState()
+                _events.tryEmit("تعذر تصدير الفيديو: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
         }
     }

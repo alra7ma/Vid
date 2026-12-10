@@ -21,6 +21,7 @@ dependencies {
   implementation(project(":domain"))
   implementation(project(":storage"))
   implementation(project(":media"))
+  implementation(project(":audioeditor"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.androidx.media3.common)

@@ -94,6 +94,7 @@ import com.vidiohatak.domain.MediaType
 import com.vidiohatak.domain.StudioTimelineClip
 import com.vidiohatak.domain.VideoTransitionType
 import com.vidiohatak.ui.components.MediaThumbnailBox
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -157,11 +158,12 @@ fun VideoStudioScreen(
     var totalDurationMs by remember { mutableLongStateOf(0L) }
     var previewError by remember { mutableStateOf<String?>(null) }
 
-    val compositionPlayer = remember {
-        CompositionPlayer.Builder(context).build()
+    val compositionPlayer = remember(context) {
+        runCatching { CompositionPlayer.Builder(context).build() }.getOrNull()
     }
 
     DisposableEffect(compositionPlayer) {
+        val player = compositionPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -171,16 +173,21 @@ fun VideoStudioScreen(
                 previewError = error.localizedMessage ?: "تعذر معاينة التعديل على هذا الجهاز"
             }
         }
-        compositionPlayer.addListener(listener)
+        runCatching { player.addListener(listener) }
         onDispose {
-            compositionPlayer.removeListener(listener)
-            compositionPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    LaunchedEffect(previewRevision, project.clips.size) {
+    LaunchedEffect(previewRevision, project.clips.size, compositionPlayer) {
+        val player = compositionPlayer
+        if (player == null) {
+            previewError = "المعاينة الحية غير متاحة على هذا الجهاز — يمكنك التصدير مباشرة."
+            return@LaunchedEffect
+        }
         if (project.clips.isEmpty()) {
-            compositionPlayer.stop()
+            runCatching { player.stop() }
             isPlaying = false
             currentPosMs = 0L
             totalDurationMs = 0L
@@ -191,23 +198,30 @@ fun VideoStudioScreen(
         previewError = null
         val comp = viewModel.buildPreviewComposition()
         if (comp != null) {
-            val prevPos = currentPosMs
-            val wasPlaying = isPlaying
-            compositionPlayer.setComposition(comp)
-            compositionPlayer.prepare()
-            if (prevPos > 0L) {
-                compositionPlayer.seekTo(prevPos.coerceAtMost(project.totalDurationMs.coerceAtLeast(0L)))
+            runCatching {
+                val prevPos = currentPosMs
+                val wasPlaying = isPlaying
+                player.setComposition(comp)
+                player.prepare()
+                if (prevPos > 0L) {
+                    player.seekTo(prevPos.coerceAtMost(project.totalDurationMs.coerceAtLeast(0L)))
+                }
+                if (wasPlaying) player.play()
+                totalDurationMs = project.totalDurationMs
+            }.onFailure { err ->
+                previewError = err.localizedMessage ?: "تعذر معاينة التعديل على هذا الجهاز"
             }
-            if (wasPlaying) compositionPlayer.play()
-            totalDurationMs = project.totalDurationMs
         }
     }
 
-    LaunchedEffect(isPlaying, project.totalDurationMs) {
+    LaunchedEffect(isPlaying, project.totalDurationMs, compositionPlayer) {
+        val player = compositionPlayer ?: return@LaunchedEffect
         totalDurationMs = project.totalDurationMs
         while (isPlaying) {
-            currentPosMs = compositionPlayer.currentPosition.coerceAtLeast(0L)
-            totalDurationMs = compositionPlayer.duration.takeIf { it > 0L } ?: project.totalDurationMs
+            runCatching {
+                currentPosMs = player.currentPosition.coerceAtLeast(0L)
+                totalDurationMs = player.duration.takeIf { it > 0L } ?: project.totalDurationMs
+            }
             delay(200L)
         }
     }
@@ -293,7 +307,7 @@ fun VideoStudioScreen(
                         }
                     }
                     LinearProgressIndicator(
-                        progress = { exportState.progress.coerceIn(0f, 1f) },
+                        progress = { SliderSafety.safeProgressFraction(exportState.progress) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -361,19 +375,28 @@ fun VideoStudioScreen(
                                 }
                             }
                         } else {
-                            AndroidView(
-                                factory = { ctx ->
-                                    PlayerView(ctx).apply {
-                                        useController = false
-                                        player = compositionPlayer
-                                        layoutParams = ViewGroup.LayoutParams(
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                            ViewGroup.LayoutParams.MATCH_PARENT
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (compositionPlayer != null) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        PlayerView(ctx).apply {
+                                            useController = false
+                                            player = compositionPlayer
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = "المعاينة الحية غير مدعومة — التصدير يعمل بشكل طبيعي",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                             previewError?.let { err ->
                                 Surface(
                                     color = Color.Black.copy(alpha = 0.72f),
@@ -400,16 +423,22 @@ fun VideoStudioScreen(
                     ) {
                         IconButton(
                             onClick = {
+                                val player = compositionPlayer ?: return@IconButton
                                 if (project.clips.isEmpty()) return@IconButton
-                                if (compositionPlayer.isPlaying) {
-                                    compositionPlayer.pause()
-                                } else {
-                                    if (compositionPlayer.playbackState == Player.STATE_ENDED) {
-                                        compositionPlayer.seekTo(0L)
+                                runCatching {
+                                    if (player.isPlaying) {
+                                        player.pause()
+                                    } else {
+                                        if (player.playbackState == Player.STATE_ENDED) {
+                                            player.seekTo(0L)
+                                        }
+                                        player.play()
                                     }
-                                    compositionPlayer.play()
+                                }.onFailure { err ->
+                                    previewError = err.localizedMessage ?: "تعذر تشغيل المعاينة"
                                 }
                             },
+                            enabled = compositionPlayer != null,
                             modifier = Modifier.testTag("studio_preview_play_btn")
                         ) {
                             Icon(
@@ -418,14 +447,15 @@ fun VideoStudioScreen(
                                 tint = Color.White
                             )
                         }
-                        val sliderMax = totalDurationMs.coerceAtLeast(1000L).toFloat()
+                        val sliderRange = SliderSafety.safeSliderRange(0f, totalDurationMs.coerceAtLeast(1000L).toFloat())
                         Slider(
-                            value = currentPosMs.toFloat().coerceIn(0f, sliderMax),
+                            value = SliderSafety.safeSliderValue(currentPosMs.toFloat(), sliderRange),
                             onValueChange = { pos ->
                                 currentPosMs = pos.roundToLong()
-                                compositionPlayer.seekTo(currentPosMs)
+                                runCatching { compositionPlayer?.seekTo(currentPosMs) }
                             },
-                            valueRange = 0f..sliderMax,
+                            valueRange = sliderRange,
+                            enabled = compositionPlayer != null,
                             modifier = Modifier.weight(1f)
                         )
                         Text(

@@ -15,12 +15,15 @@ import com.vidiohatak.platform.SharedLinkPayload
 import com.vidiohatak.platform.ShortcutAction
 import com.vidiohatak.settings.SettingsViewModel
 import com.vidiohatak.ui.VidiohatakAppRoot
+import com.vidiohatak.ui.viewmodel.AiVideoCreatorViewModel
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
+import com.vidiohatak.ui.viewmodel.VisualLabViewModel
 
 class MainActivity : ComponentActivity() {
     private var incomingSharedPayload by mutableStateOf<SharedLinkPayload?>(null)
@@ -180,6 +183,60 @@ class MainActivity : ComponentActivity() {
             }
         )[AudioSeparationViewModel::class.java]
 
+        val visualLabViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return VisualLabViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager,
+                        photoProcessor = container.photoProcessor,
+                        motionAnalyzer = container.videoMotionAnalyzer,
+                        labExporter = container.videoEnhancementLabExporter,
+                        visionModelManager = container.visionOnnxModelManager,
+                        aiService = container.aiService
+                    ) as T
+                }
+            }
+        )[VisualLabViewModel::class.java]
+
+        val multiTrackViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return MultiTrackStudioViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager,
+                        exporter = container.multiTrackVideoExporter
+                    ) as T
+                }
+            }
+        )[MultiTrackStudioViewModel::class.java]
+
+        val aiVideoCreatorViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return AiVideoCreatorViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager,
+                        aiDirectorService = container.aiVideoDirectorService,
+                        multiTrackExporter = container.multiTrackVideoExporter,
+                        voiceoverRecorder = container.voiceoverRecorder
+                    ) as T
+                }
+            }
+        )[AiVideoCreatorViewModel::class.java]
+
         setContent {
             VidiohatakAppRoot(
                 mainViewModel = mainViewModel,
@@ -188,6 +245,9 @@ class MainActivity : ComponentActivity() {
                 photoStudioViewModel = photoStudioViewModel,
                 audioStudioViewModel = audioStudioViewModel,
                 audioSeparationViewModel = audioSeparationViewModel,
+                visualLabViewModel = visualLabViewModel,
+                multiTrackViewModel = multiTrackViewModel,
+                aiVideoCreatorViewModel = aiVideoCreatorViewModel,
                 settingsViewModel = settingsViewModel,
                 mediaInspector = container.mediaInspector,
                 storageManager = container.storageManager,

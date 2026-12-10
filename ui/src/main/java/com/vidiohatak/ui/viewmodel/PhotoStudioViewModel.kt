@@ -1,6 +1,7 @@
 package com.vidiohatak.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -42,6 +43,8 @@ import com.vidiohatak.projects.ProjectManager
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.videoeditor.VoiceoverRecorder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -106,7 +109,8 @@ class PhotoStudioViewModel(
     val selectedSlideId: StateFlow<String?> = _selectedSlideId.asStateFlow()
 
     private val _supportedResolutions = MutableStateFlow(
-        DeviceCapabilityInspector.inspectSupportedResolutions(VideoAspectPreset.RATIO_9_16)
+        runCatching { DeviceCapabilityInspector.inspectSupportedResolutions(VideoAspectPreset.RATIO_9_16) }
+            .getOrDefault(emptyList())
     )
     val supportedResolutions: StateFlow<List<ResolutionSupportInfo>> = _supportedResolutions.asStateFlow()
 
@@ -126,17 +130,49 @@ class PhotoStudioViewModel(
     private var slideshowExportJob: Job? = null
     private var loadedInitialSlidesUri: String? = null
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _photoState.value = _photoState.value.copy(
+            isRenderingPreview = false,
+            isExporting = false,
+            isRunningAi = false
+        )
+        _exportState.value = StudioExportState()
+        _events.tryEmit("حدث خطأ أثناء العملية: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+    }
+
+    private fun launchSafely(block: suspend CoroutineScope.() -> Unit): Job =
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _events.tryEmit("تعذر إتمام العملية: ${t.localizedMessage ?: t.javaClass.simpleName}")
+            }
+        }
+
+    private fun takeReadPermission(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+
     // ==================== PHOTO EDITOR OPERATIONS ====================
 
     fun loadPhotoUri(uriStr: String?, forceReload: Boolean = false) {
         if (uriStr.isNullOrBlank()) return
         if (!forceReload && uriStr == loadedPhotoUri && sourcePreviewBitmap != null) return
         loadedPhotoUri = uriStr
-        viewModelScope.launch {
-            val bmp = photoProcessor.loadPreviewBitmap(Uri.parse(uriStr), maxDim = 1080)
+        launchSafely {
+            val uri = Uri.parse(uriStr)
+            takeReadPermission(uri)
+            val bmp = photoProcessor.loadPreviewBitmap(uri, maxDim = 1080)
             if (bmp == null) {
                 _events.tryEmit("تعذر قراءة الصورة المختارة.")
-                return@launch
+                return@launchSafely
             }
             sourcePreviewBitmap = bmp
             photoUndoStack.clear()
@@ -174,7 +210,8 @@ class PhotoStudioViewModel(
     }
 
     fun setCustomBackgroundUri(uri: Uri) {
-        viewModelScope.launch {
+        launchSafely {
+            takeReadPermission(uri)
             customBgPreviewBitmap = photoProcessor.loadPreviewBitmap(uri, maxDim = 960)
             updatePhotoConfig {
                 it.copy(
@@ -186,7 +223,8 @@ class PhotoStudioViewModel(
     }
 
     fun setLogoUri(uri: Uri) {
-        viewModelScope.launch {
+        launchSafely {
+            takeReadPermission(uri)
             logoPreviewBitmap = photoProcessor.loadPreviewBitmap(uri, maxDim = 480)
             updatePhotoConfig { it.copy(logoUri = uri.toString()) }
         }
@@ -230,30 +268,32 @@ class PhotoStudioViewModel(
             _events.tryEmit("اختر صورة أولاً.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             _photoState.value = _photoState.value.copy(isRunningAi = true)
-            val inputBmp = withContext(Dispatchers.IO) {
-                photoProcessor.loadPreviewBitmap(Uri.parse(uriStr), maxDim = 1280)
-            }
-            if (inputBmp == null) {
-                _photoState.value = _photoState.value.copy(isRunningAi = false)
-                _events.tryEmit("تعذر تحميل الصورة للمعالجة الذكية.")
-                return@launch
-            }
-            when (val aiRes = aiService.editImageWithAi(inputBmp, instruction)) {
-                is AppResult.Success -> {
-                    val savedRes = photoProcessor.exportBitmapFile(aiRes.data, prefix = "ai_photo_edit", asPng = true)
-                    if (savedRes is AppResult.Success) {
-                        val fileUri = Uri.fromFile(savedRes.data).toString()
-                        loadPhotoUri(fileUri, forceReload = true)
-                        _events.tryEmit("تم تنفيذ التعديل بالذكاء الاصطناعي.")
-                    } else if (savedRes is AppResult.Error) {
-                        _events.tryEmit(savedRes.message)
-                    }
+            try {
+                val inputBmp = withContext(Dispatchers.IO) {
+                    photoProcessor.loadPreviewBitmap(Uri.parse(uriStr), maxDim = 1280)
                 }
-                is AppResult.Error -> _events.tryEmit(aiRes.message)
+                if (inputBmp == null) {
+                    _events.tryEmit("تعذر تحميل الصورة للمعالجة الذكية.")
+                    return@launchSafely
+                }
+                when (val aiRes = aiService.editImageWithAi(inputBmp, instruction)) {
+                    is AppResult.Success -> {
+                        val savedRes = photoProcessor.exportBitmapFile(aiRes.data, prefix = "ai_photo_edit", asPng = true)
+                        if (savedRes is AppResult.Success) {
+                            val fileUri = Uri.fromFile(savedRes.data).toString()
+                            loadPhotoUri(fileUri, forceReload = true)
+                            _events.tryEmit("تم تنفيذ التعديل بالذكاء الاصطناعي.")
+                        } else if (savedRes is AppResult.Error) {
+                            _events.tryEmit(savedRes.message)
+                        }
+                    }
+                    is AppResult.Error -> _events.tryEmit(aiRes.message)
+                }
+            } finally {
+                _photoState.value = _photoState.value.copy(isRunningAi = false)
             }
-            _photoState.value = _photoState.value.copy(isRunningAi = false)
         }
     }
 
@@ -262,27 +302,30 @@ class PhotoStudioViewModel(
             _events.tryEmit("اختر صورة أولاً.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             _photoState.value = _photoState.value.copy(isExporting = true)
-            val res = photoProcessor.exportStudioPhoto(
-                sourceUri = Uri.parse(uriStr),
-                config = _photoState.value.config,
-                outputPrefix = "photo_studio"
-            )
-            when (res) {
-                is AppResult.Success -> {
-                    projectManager.createProject(
-                        name = projectName.ifBlank { "صورة معدّلة" },
-                        type = ProjectType.PHOTO,
-                        sourceUri = uriStr,
-                        outputUri = Uri.fromFile(res.data).toString()
-                    )
-                    _photoState.value = _photoState.value.copy(lastExportedFile = res.data)
-                    _events.tryEmit("تم حفظ الصورة: ${res.data.name}")
+            try {
+                val res = photoProcessor.exportStudioPhoto(
+                    sourceUri = Uri.parse(uriStr),
+                    config = _photoState.value.config,
+                    outputPrefix = "photo_studio"
+                )
+                when (res) {
+                    is AppResult.Success -> {
+                        projectManager.createProject(
+                            name = projectName.ifBlank { "صورة معدّلة" },
+                            type = ProjectType.PHOTO,
+                            sourceUri = uriStr,
+                            outputUri = Uri.fromFile(res.data).toString()
+                        )
+                        _photoState.value = _photoState.value.copy(lastExportedFile = res.data)
+                        _events.tryEmit("تم حفظ الصورة: ${res.data.name}")
+                    }
+                    is AppResult.Error -> _events.tryEmit(res.message)
                 }
-                is AppResult.Error -> _events.tryEmit(res.message)
+            } finally {
+                _photoState.value = _photoState.value.copy(isExporting = false)
             }
-            _photoState.value = _photoState.value.copy(isExporting = false)
         }
     }
 
@@ -295,42 +338,48 @@ class PhotoStudioViewModel(
         saveToDisk: Boolean
     ) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely {
             _photoState.value = _photoState.value.copy(isExporting = saveToDisk)
-            val outBmp = withContext(Dispatchers.Default) {
-                val decoded = uris.take(layout.maxPhotos).mapNotNull {
-                    photoProcessor.decodeSampledBitmap(it, if (saveToDisk) 1280 else 640)
-                }
-                if (decoded.isEmpty()) null
-                else PhotoCollageAndCoverEngine.renderCollage(
-                    photos = decoded,
-                    layout = layout,
-                    outputSize = if (saveToDisk) 1440 else 720,
-                    gapDp = gapDp,
-                    cornerRadiusDp = cornerRadiusDp,
-                    backgroundColorArgb = bgColorArgb
-                )
-            }
-            if (outBmp != null) {
-                _collagePreview.value = outBmp
-                if (saveToDisk) {
-                    val saved = photoProcessor.exportBitmapFile(outBmp, prefix = "collage", asPng = false)
-                    when (saved) {
-                        is AppResult.Success -> {
-                            projectManager.createProject(
-                                name = "كولاج (${layout.labelAr})",
-                                type = ProjectType.PHOTO,
-                                sourceUri = uris.first().toString(),
-                                outputUri = Uri.fromFile(saved.data).toString()
-                            )
-                            _photoState.value = _photoState.value.copy(lastExportedFile = saved.data)
-                            _events.tryEmit("تم حفظ الكولاج: ${saved.data.name}")
-                        }
-                        is AppResult.Error -> _events.tryEmit(saved.message)
+            try {
+                val outBmp = withContext(Dispatchers.Default) {
+                    val decoded = uris.take(layout.maxPhotos).mapNotNull {
+                        takeReadPermission(it)
+                        photoProcessor.decodeSampledBitmap(it, if (saveToDisk) 1280 else 640)
                     }
+                    if (decoded.isEmpty()) null
+                    else PhotoCollageAndCoverEngine.renderCollage(
+                        photos = decoded,
+                        layout = layout,
+                        outputSize = if (saveToDisk) 1440 else 720,
+                        gapDp = gapDp,
+                        cornerRadiusDp = cornerRadiusDp,
+                        backgroundColorArgb = bgColorArgb
+                    )
                 }
+                if (outBmp != null) {
+                    _collagePreview.value = outBmp
+                    if (saveToDisk) {
+                        val saved = photoProcessor.exportBitmapFile(outBmp, prefix = "collage", asPng = false)
+                        when (saved) {
+                            is AppResult.Success -> {
+                                projectManager.createProject(
+                                    name = "كولاج (${layout.labelAr})",
+                                    type = ProjectType.PHOTO,
+                                    sourceUri = uris.first().toString(),
+                                    outputUri = Uri.fromFile(saved.data).toString()
+                                )
+                                _photoState.value = _photoState.value.copy(lastExportedFile = saved.data)
+                                _events.tryEmit("تم حفظ الكولاج: ${saved.data.name}")
+                            }
+                            is AppResult.Error -> _events.tryEmit(saved.message)
+                        }
+                    }
+                } else {
+                    _events.tryEmit("تعذر قراءة الصور المختارة للكولاج.")
+                }
+            } finally {
+                _photoState.value = _photoState.value.copy(isExporting = false)
             }
-            _photoState.value = _photoState.value.copy(isExporting = false)
         }
     }
 
@@ -342,56 +391,66 @@ class PhotoStudioViewModel(
         accentColorArgb: Int,
         saveToDisk: Boolean
     ) {
-        viewModelScope.launch {
+        launchSafely {
             _photoState.value = _photoState.value.copy(isExporting = saveToDisk)
-            val coverBmp = withContext(Dispatchers.Default) {
-                val bg = backdropUri?.let { photoProcessor.decodeSampledBitmap(it, if (saveToDisk) 1440 else 720) }
-                PhotoCollageAndCoverEngine.renderVideoCover(
-                    backdrop = bg,
-                    headline = headline,
-                    badgeText = badgeText,
-                    aspectMode = aspectMode,
-                    accentColorArgb = accentColorArgb
-                )
-            }
-            _coverPreview.value = coverBmp
-            if (saveToDisk) {
-                val saved = photoProcessor.exportBitmapFile(coverBmp, prefix = "video_cover", asPng = false)
-                when (saved) {
-                    is AppResult.Success -> {
-                        projectManager.createProject(
-                            name = headline.ifBlank { "غلاف فيديو" },
-                            type = ProjectType.PHOTO,
-                            sourceUri = backdropUri?.toString() ?: "",
-                            outputUri = Uri.fromFile(saved.data).toString()
-                        )
-                        _photoState.value = _photoState.value.copy(lastExportedFile = saved.data)
-                        _events.tryEmit("تم حفظ غلاف الفيديو: ${saved.data.name}")
+            try {
+                val coverBmp = withContext(Dispatchers.Default) {
+                    val bg = backdropUri?.let {
+                        takeReadPermission(it)
+                        photoProcessor.decodeSampledBitmap(it, if (saveToDisk) 1440 else 720)
                     }
-                    is AppResult.Error -> _events.tryEmit(saved.message)
+                    PhotoCollageAndCoverEngine.renderVideoCover(
+                        backdrop = bg,
+                        headline = headline,
+                        badgeText = badgeText,
+                        aspectMode = aspectMode,
+                        accentColorArgb = accentColorArgb
+                    )
                 }
+                _coverPreview.value = coverBmp
+                if (saveToDisk) {
+                    val saved = photoProcessor.exportBitmapFile(coverBmp, prefix = "video_cover", asPng = false)
+                    when (saved) {
+                        is AppResult.Success -> {
+                            projectManager.createProject(
+                                name = headline.ifBlank { "غلاف فيديو" },
+                                type = ProjectType.PHOTO,
+                                sourceUri = backdropUri?.toString() ?: "",
+                                outputUri = Uri.fromFile(saved.data).toString()
+                            )
+                            _photoState.value = _photoState.value.copy(lastExportedFile = saved.data)
+                            _events.tryEmit("تم حفظ غلاف الفيديو: ${saved.data.name}")
+                        }
+                        is AppResult.Error -> _events.tryEmit(saved.message)
+                    }
+                }
+            } finally {
+                _photoState.value = _photoState.value.copy(isExporting = false)
             }
-            _photoState.value = _photoState.value.copy(isExporting = false)
         }
     }
 
     private fun renderPhotoPreview() {
         val src = sourcePreviewBitmap ?: return
+        if (src.isRecycled) return
         val cfg = _photoState.value.config
         previewRenderJob?.cancel()
-        previewRenderJob = viewModelScope.launch {
+        previewRenderJob = launchSafely {
             _photoState.value = _photoState.value.copy(isRenderingPreview = true)
-            val bmp = withContext(Dispatchers.Default) {
-                photoProcessor.applyStudioTransform(
-                    source = src,
-                    config = cfg,
-                    customBgBitmap = customBgPreviewBitmap,
-                    logoBitmap = logoPreviewBitmap,
-                    isPreview = true
-                )
+            try {
+                val bmp = withContext(Dispatchers.Default) {
+                    photoProcessor.applyStudioTransform(
+                        source = src,
+                        config = cfg,
+                        customBgBitmap = customBgPreviewBitmap,
+                        logoBitmap = logoPreviewBitmap,
+                        isPreview = true
+                    )
+                }
+                _previewBitmap.value = bmp
+            } finally {
+                _photoState.value = _photoState.value.copy(isRenderingPreview = false)
             }
-            _previewBitmap.value = bmp
-            _photoState.value = _photoState.value.copy(isRenderingPreview = false)
         }
     }
 
@@ -408,6 +467,7 @@ class PhotoStudioViewModel(
 
     fun addSlideshowPhotos(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        uris.forEach(::takeReadPermission)
         val tpl = _slideshow.value.template
         val newSlides = uris.mapIndexed { i, uri ->
             PhotoSlideItem(
@@ -497,7 +557,8 @@ class PhotoStudioViewModel(
     }
 
     fun attachMusic(uri: Uri) {
-        viewModelScope.launch {
+        launchSafely {
+            takeReadPermission(uri)
             val inspected = mediaInspector.inspectMedia(uri)
             val durMs = if (inspected is AppResult.Success && inspected.data.durationMs > 0L) inspected.data.durationMs else 30_000L
             val title = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "موسيقى خلفية"
@@ -549,7 +610,7 @@ class PhotoStudioViewModel(
         when (val res = voiceoverRecorder.stopRecording()) {
             is AppResult.Success -> {
                 val file = res.data
-                viewModelScope.launch {
+                launchSafely {
                     val uri = Uri.fromFile(file)
                     val dur = when (val info = mediaInspector.inspectMedia(uri)) {
                         is AppResult.Success -> info.data.durationMs.coerceAtLeast(1000L)
@@ -574,7 +635,8 @@ class PhotoStudioViewModel(
     }
 
     fun addImportedVoiceover(uri: Uri, purpose: VoiceoverPurpose, startMs: Long) {
-        viewModelScope.launch {
+        launchSafely {
+            takeReadPermission(uri)
             val info = mediaInspector.inspectMedia(uri)
             val dur = if (info is AppResult.Success && info.data.durationMs > 0L) info.data.durationMs else 5000L
             val title = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "تعليق صوتي (${purpose.labelAr})"
@@ -611,7 +673,7 @@ class PhotoStudioViewModel(
             return
         }
         slideshowExportJob?.cancel()
-        slideshowExportJob = viewModelScope.launch {
+        slideshowExportJob = launchSafely {
             _exportState.value = StudioExportState(isProcessing = true, label = "جارٍ إنشاء فيديو الصور (${state.resolution.labelAr})...")
             try {
                 val res = photoToVideoEngine.exportSlideshow(
@@ -638,6 +700,9 @@ class PhotoStudioViewModel(
             } catch (_: CancellationException) {
                 _exportState.value = StudioExportState()
                 _events.tryEmit("تم إلغاء تصدير فيديو الصور")
+            } catch (t: Throwable) {
+                _exportState.value = StudioExportState()
+                _events.tryEmit("تعذر تصدير فيديو الصور: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
         }
     }

@@ -1,7 +1,9 @@
 package com.vidiohatak.ui.viewmodel
 
 import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vidiohatak.ai.AiStreamEvent
@@ -70,6 +72,8 @@ import com.vidiohatak.security.KeystoreCryptoManager
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.subtitle.SubtitleProcessor
 import com.vidiohatak.videoeditor.VideoTrimProcessor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -82,9 +86,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 sealed interface AiUiState {
     data object Idle : AiUiState
@@ -224,16 +229,40 @@ class MainAppViewModel(
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<String>()
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 24)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     private var aiJob: Job? = null
     private var lastClipboardSignature: String? = null
     private var deferredCellularAction: (suspend () -> Unit)? = null
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("MainAppViewModel", "Unhandled coroutine failure", throwable)
+        _isAnalyzingLink.value = false
+        _isAnalyzingMedia.value = false
+        _isBatchBusy.value = false
+        _isProcessingQueue.value = false
+        _isBusyStudio.value = false
+        emitMessage(throwable.localizedMessage ?: "تعذر تنفيذ المهمة بسبب خطأ غير متوقع.")
+    }
+
+    private fun launchSafely(
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend () -> Unit
+    ): Job = viewModelScope.launch(exceptionHandler + context) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e("MainAppViewModel", "Task failed safely", t)
+            emitMessage(t.localizedMessage ?: "تعذر إكمال المهمة الحالية.")
+        }
+    }
+
     init {
         refreshEnvironment(autoCheckClipboard = false)
-        viewModelScope.launch {
+        launchSafely {
             automationManager.ensureDefaultRules()
         }
     }
@@ -243,16 +272,22 @@ class MainAppViewModel(
     }
 
     fun refreshEnvironment(autoCheckClipboard: Boolean = false) {
-        viewModelScope.launch {
-            _storageSummary.value = storageManager.getStorageSummary()
-            _libraryMedia.value = mediaStoreScanner.scanWorkspaceAndMediaStore(storageManager.allWorkspaceMediaDirs())
+        launchSafely(Dispatchers.IO) {
+            runCatching {
+                _storageSummary.value = storageManager.getStorageSummary()
+            }
+            runCatching {
+                _libraryMedia.value = mediaStoreScanner.scanWorkspaceAndMediaStore(storageManager.allWorkspaceMediaDirs())
+            }
 
-            val prefs = preferencesRepository.preferences.first()
+            val prefs = runCatching { preferencesRepository.preferences.first() }.getOrDefault(UserPreferences())
             if (!autoCheckClipboard || prefs.clipboardMode != ClipboardMode.MANUAL) {
-                val clip = clipboardHelper.readClipboard()
-                _clipboardState.value = clip
-                if (autoCheckClipboard && clip.detectedUrls.isNotEmpty()) {
-                    handleForegroundClipboardDetection(clip.detectedUrls, prefs)
+                val clip = runCatching { clipboardHelper.readClipboard() }.getOrNull()
+                if (clip != null) {
+                    _clipboardState.value = clip
+                    if (autoCheckClipboard && clip.detectedUrls.isNotEmpty()) {
+                        handleForegroundClipboardDetection(clip.detectedUrls, prefs)
+                    }
                 }
             }
         }
@@ -310,7 +345,7 @@ class MainAppViewModel(
             emitMessage(if (clip.hasText) "النص في الحافظة لا يحتوي على روابط صالحة." else "الحافظة فارغة حالياً.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             val prepared = smartLinkImportParser.parseTextOrJson(clip.detectedUrls.joinToString("\n"), LinkSource.CLIPBOARD)
             smartLinkInboxRepository.upsertAll(prepared)
             val primary = clip.detectedUrls.first()
@@ -332,13 +367,14 @@ class MainAppViewModel(
     }
 
     fun applyIncomingSharedPayload(payload: SharedLinkPayload) {
-        viewModelScope.launch {
+        launchSafely {
+            val suggested = payload.suggestedTitle
             val prepared = smartLinkImportParser.parseTextOrJson(
                 content = payload.allUrls.joinToString("\n"),
                 source = LinkSource.SHARE_INTENT
             ).mapIndexed { index, item ->
-                if (index == 0 && !payload.suggestedTitle.isNullOrBlank()) {
-                    item.copy(title = payload.suggestedTitle!!)
+                if (index == 0 && !suggested.isNullOrBlank()) {
+                    item.copy(title = suggested)
                 } else item
             }
             smartLinkInboxRepository.upsertAll(prepared)
@@ -359,7 +395,7 @@ class MainAppViewModel(
         }
         if (_isAnalyzingLink.value) return
         _linkInput.value = url
-        viewModelScope.launch {
+        launchSafely {
             if (extracted.size > 1) {
                 val batch = smartLinkImportParser.parseTextOrJson(extracted.joinToString("\n"), LinkSource.MANUAL)
                 smartLinkInboxRepository.upsertAll(batch)
@@ -373,7 +409,7 @@ class MainAppViewModel(
         val quick = linkResolver.quickClassify(url)
         _activeInspectionReport.value = quick
         _showInspectorSheet.value = true
-        viewModelScope.launch {
+        launchSafely {
             inspectAndRecord(url, source = LinkSource.MANUAL, autoDownloadIfPermitted = false, showInspector = true)
         }
     }
@@ -389,76 +425,97 @@ class MainAppViewModel(
         showInspector: Boolean = false
     ) {
         _isAnalyzingLink.value = true
-        val report = linkResolver.inspectUrl(rawUrl)
-        _activeInspectionReport.value = report
-        if (showInspector) _showInspectorSheet.value = true
+        try {
+            val report = linkResolver.inspectUrl(rawUrl)
+            _activeInspectionReport.value = report
+            if (showInspector) _showInspectorSheet.value = true
 
-        val analysis = report.toLinkAnalysisResult()
-        if (report.isValidSyntax && report.isSecuritySafe) {
-            _analysisResult.value = analysis
-            linkHistoryRepository.saveLink(
-                RecentLink(
-                    id = UUID.randomUUID().toString(),
-                    url = report.finalUrl,
-                    title = report.title,
-                    mimeType = report.mimeType,
-                    mediaType = report.mediaType,
-                    contentLengthBytes = report.contentLengthBytes,
-                    isDirectDownloadable = report.isDirectDownloadable
+            val analysis = report.toLinkAnalysisResult()
+            if (report.isValidSyntax && report.isSecuritySafe) {
+                _analysisResult.value = analysis
+                linkHistoryRepository.saveLink(
+                    RecentLink(
+                        id = UUID.randomUUID().toString(),
+                        url = report.finalUrl,
+                        title = report.title,
+                        mimeType = report.mimeType,
+                        mediaType = report.mediaType,
+                        contentLengthBytes = report.contentLengthBytes,
+                        isDirectDownloadable = report.isDirectDownloadable
+                    )
                 )
-            )
-        } else {
-            emitMessage(report.securityNote ?: report.errors.firstOrNull() ?: "تعذر فحص الرابط.")
-        }
-
-        val canonical = Formatters.cleanUrl(report.normalizedUrl).ifBlank { rawUrl }
-        val status = when {
-            !report.isValidSyntax || !report.isSecuritySafe -> InboxAnalysisStatus.RESTRICTED
-            report.isDirectDownloadable -> InboxAnalysisStatus.DOWNLOAD_ALLOWED
-            report.platform != LinkPlatform.WEB_GENERIC && report.capability.canPlayOfficially ->
-                InboxAnalysisStatus.OFFICIAL_PLAYBACK_ONLY
-            report.errors.isNotEmpty() -> InboxAnalysisStatus.ERROR
-            else -> InboxAnalysisStatus.ANALYZED
-        }
-
-        val existing = smartLinkInboxRepository.getByCanonicalUrl(canonical)
-        val inboxItem = SmartInboxItem(
-            id = existing?.id ?: UUID.randomUUID().toString(),
-            url = report.originalUrl,
-            canonicalUrl = canonical,
-            title = report.title,
-            platform = report.platform,
-            contentType = report.contentType,
-            source = existing?.source ?: source,
-            analysisStatus = status,
-            downloadStatus = existing?.downloadStatus,
-            isQueued = existing?.isQueued ?: false,
-            isDirectDownloadable = report.isDirectDownloadable,
-            mimeType = report.mimeType,
-            thumbnailUrl = report.thumbnailUrl,
-            restrictionReason = report.restrictions.firstOrNull() ?: report.securityNote,
-            receivedAtMs = existing?.receivedAtMs ?: System.currentTimeMillis(),
-            updatedAtMs = System.currentTimeMillis()
-        )
-        smartLinkInboxRepository.upsertItem(inboxItem)
-
-        if (autoDownloadIfPermitted) {
-            if (report.isSecuritySafe && report.isDirectDownloadable) {
-                downloadController.enqueueDownload(analysis)
-                smartLinkInboxRepository.updateDownloadStatus(canonical, DownloadStatus.QUEUED)
-                emitMessage("بدأ تنزيل الملف المباشر: ${report.title}")
             } else {
-                emitMessage("تم تحليل الرابط (${report.platform.labelAr}): لا يسمح بالتنزيل المباشر — افتح بطاقة الفحص للتشغيل الرسمي.")
+                emitMessage(report.securityNote ?: report.errors.firstOrNull() ?: "تعذر فحص الرابط.")
             }
+
+            val canonical = Formatters.cleanUrl(report.normalizedUrl).ifBlank { rawUrl }
+            val status = when {
+                !report.isValidSyntax || !report.isSecuritySafe -> InboxAnalysisStatus.RESTRICTED
+                report.isDirectDownloadable -> InboxAnalysisStatus.DOWNLOAD_ALLOWED
+                report.platform != LinkPlatform.WEB_GENERIC && report.capability.canPlayOfficially ->
+                    InboxAnalysisStatus.OFFICIAL_PLAYBACK_ONLY
+                report.errors.isNotEmpty() -> InboxAnalysisStatus.ERROR
+                else -> InboxAnalysisStatus.ANALYZED
+            }
+
+            val existing = smartLinkInboxRepository.getByCanonicalUrl(canonical)
+            val inboxItem = SmartInboxItem(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                url = report.originalUrl,
+                canonicalUrl = canonical,
+                title = report.title,
+                platform = report.platform,
+                contentType = report.contentType,
+                source = existing?.source ?: source,
+                analysisStatus = status,
+                downloadStatus = existing?.downloadStatus,
+                isQueued = existing?.isQueued ?: false,
+                isDirectDownloadable = report.isDirectDownloadable,
+                mimeType = report.mimeType,
+                thumbnailUrl = report.thumbnailUrl,
+                restrictionReason = report.restrictions.firstOrNull() ?: report.securityNote,
+                receivedAtMs = existing?.receivedAtMs ?: System.currentTimeMillis(),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            smartLinkInboxRepository.upsertItem(inboxItem)
+
+            if (autoDownloadIfPermitted) {
+                if (report.isSecuritySafe && report.isDirectDownloadable) {
+                    when (val outcome = downloadController.enqueueDownloadOutcome(analysis)) {
+                        is EnqueueOutcome.Enqueued -> {
+                            smartLinkInboxRepository.updateDownloadStatus(canonical, DownloadStatus.QUEUED)
+                            emitMessage("بدأ تنزيل الملف المباشر: ${report.title}")
+                        }
+                        is EnqueueOutcome.DuplicateSkipped -> {
+                            emitMessage("الملف موجود بالفعل في التنزيلات (${outcome.existingTask.status.name}).")
+                        }
+                        is EnqueueOutcome.Rejected -> {
+                            emitMessage(outcome.reason)
+                        }
+                    }
+                } else {
+                    emitMessage("تم تحليل الرابط (${report.platform.labelAr}): لا يسمح بالتنزيل المباشر — افتح بطاقة الفحص للتشغيل الرسمي.")
+                }
+            }
+        } finally {
+            _isAnalyzingLink.value = false
         }
-        _isAnalyzingLink.value = false
     }
 
     fun startDownloadFromAnalysis(result: LinkAnalysisResult) {
-        viewModelScope.launch {
-            downloadController.enqueueDownload(result)
-            smartLinkInboxRepository.updateDownloadStatus(result.resolvedUrl, DownloadStatus.QUEUED)
-            emitMessage("تمت إضافة «${result.title}» إلى قائمة التنزيلات.")
+        runWithCellularConsent("بدء تنزيل «${result.title}»") {
+            when (val outcome = downloadController.enqueueDownloadOutcome(result)) {
+                is EnqueueOutcome.Enqueued -> {
+                    smartLinkInboxRepository.updateDownloadStatus(result.resolvedUrl, DownloadStatus.QUEUED)
+                    emitMessage("تمت إضافة «${result.title}» إلى قائمة التنزيلات.")
+                }
+                is EnqueueOutcome.DuplicateSkipped -> {
+                    emitMessage("هذا الرابط موجود بالفعل في قائمة التنزيلات (${outcome.existingTask.status.name}).")
+                }
+                is EnqueueOutcome.Rejected -> {
+                    emitMessage(outcome.reason)
+                }
+            }
         }
     }
 
@@ -468,7 +525,7 @@ class MainAppViewModel(
             emitMessage("لم يتم العثور على روابط صالحة وآمنة للإضافة.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             val added = smartLinkInboxRepository.upsertAll(parsed)
             emitMessage("تمت إضافة $added رابط جديد إلى صندوق الروابط.")
         }
@@ -480,7 +537,7 @@ class MainAppViewModel(
             emitMessage("رمز QR لا يحتوي على رابط HTTP/HTTPS آمن.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             smartLinkInboxRepository.upsertAll(parsed)
             val first = parsed.first()
             _linkInput.value = first.url
@@ -489,18 +546,19 @@ class MainAppViewModel(
     }
 
     fun importLinksFromSafUri(uri: Uri, source: LinkSource, displayName: String, contentResolver: ContentResolver) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafely(Dispatchers.IO) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val content = runCatching {
                 contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             }.getOrNull()
             if (content.isNullOrBlank()) {
                 emitMessage("تعذر قراءة الملف المختار أو أنه فارغ.")
-                return@launch
+                return@launchSafely
             }
             val parsed = smartLinkImportParser.parseTextOrJson(content, source, displayName)
             if (parsed.isEmpty()) {
                 emitMessage("لم يتم العثور على روابط مدعومة داخل الملف.")
-                return@launch
+                return@launchSafely
             }
             val added = smartLinkInboxRepository.upsertAll(parsed)
             emitMessage("تم استيراد ${parsed.size} رابط (${added} جديد) من $displayName.")
@@ -508,7 +566,7 @@ class MainAppViewModel(
     }
 
     fun exportInboxToSafUri(uri: Uri, asJson: Boolean, items: List<SmartInboxItem>, contentResolver: ContentResolver) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafely(Dispatchers.IO) {
             val payload = if (asJson) smartLinkImportParser.exportAsJson(items) else smartLinkImportParser.exportAsTxt(items)
             val ok = runCatching {
                 contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
@@ -520,66 +578,80 @@ class MainAppViewModel(
     }
 
     fun toggleInboxQueue(item: SmartInboxItem) {
-        viewModelScope.launch {
+        launchSafely {
             smartLinkInboxRepository.setQueued(item.id, !item.isQueued)
         }
     }
 
     fun processQueuedInboxItems() {
         if (_isProcessingQueue.value) return
-        viewModelScope.launch {
+        launchSafely {
             val queued = inboxItems.value.filter { it.isQueued }
             if (queued.isEmpty()) {
                 emitMessage("لا توجد روابط مضافة إلى الطابور حالياً.")
-                return@launch
+                return@launchSafely
             }
             _isProcessingQueue.value = true
-            var downloaded = 0
-            var inspectedOnly = 0
-            for (item in queued) {
-                val report = linkResolver.inspectUrl(item.url)
-                val status = when {
-                    !report.isSecuritySafe -> InboxAnalysisStatus.RESTRICTED
-                    report.isDirectDownloadable -> InboxAnalysisStatus.DOWNLOAD_ALLOWED
-                    report.capability.canPlayOfficially -> InboxAnalysisStatus.OFFICIAL_PLAYBACK_ONLY
-                    else -> InboxAnalysisStatus.ANALYZED
-                }
-                if (report.isSecuritySafe && report.isDirectDownloadable) {
-                    downloadController.enqueueDownload(report.toLinkAnalysisResult())
-                    downloaded++
-                } else {
-                    inspectedOnly++
-                }
-                smartLinkInboxRepository.upsertItem(
-                    item.copy(
-                        title = report.title,
-                        platform = report.platform,
-                        contentType = report.contentType,
-                        analysisStatus = status,
-                        downloadStatus = if (report.isDirectDownloadable) DownloadStatus.QUEUED else item.downloadStatus,
-                        isQueued = false,
-                        isDirectDownloadable = report.isDirectDownloadable,
-                        mimeType = report.mimeType,
-                        thumbnailUrl = report.thumbnailUrl,
-                        restrictionReason = report.restrictions.firstOrNull(),
-                        updatedAtMs = System.currentTimeMillis()
+            try {
+                var downloaded = 0
+                var inspectedOnly = 0
+                for (item in queued) {
+                    val report = linkResolver.inspectUrl(item.url)
+                    val status = when {
+                        !report.isSecuritySafe -> InboxAnalysisStatus.RESTRICTED
+                        report.isDirectDownloadable -> InboxAnalysisStatus.DOWNLOAD_ALLOWED
+                        report.capability.canPlayOfficially -> InboxAnalysisStatus.OFFICIAL_PLAYBACK_ONLY
+                        else -> InboxAnalysisStatus.ANALYZED
+                    }
+                    var itemDownloadStatus = item.downloadStatus
+                    if (report.isSecuritySafe && report.isDirectDownloadable) {
+                        when (downloadController.enqueueDownloadOutcome(report.toLinkAnalysisResult())) {
+                            is EnqueueOutcome.Enqueued -> {
+                                itemDownloadStatus = DownloadStatus.QUEUED
+                                downloaded++
+                            }
+                            is EnqueueOutcome.DuplicateSkipped -> {
+                                inspectedOnly++
+                            }
+                            is EnqueueOutcome.Rejected -> {
+                                inspectedOnly++
+                            }
+                        }
+                    } else {
+                        inspectedOnly++
+                    }
+                    smartLinkInboxRepository.upsertItem(
+                        item.copy(
+                            title = report.title,
+                            platform = report.platform,
+                            contentType = report.contentType,
+                            analysisStatus = status,
+                            downloadStatus = itemDownloadStatus,
+                            isQueued = false,
+                            isDirectDownloadable = report.isDirectDownloadable,
+                            mimeType = report.mimeType,
+                            thumbnailUrl = report.thumbnailUrl,
+                            restrictionReason = report.restrictions.firstOrNull() ?: report.securityNote,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
                     )
-                )
+                }
+                emitMessage("اكتملت معالجة الطابور: $downloaded بدأ تنزيله • $inspectedOnly فُحص مع حفظ القيود.")
+            } finally {
+                _isProcessingQueue.value = false
             }
-            _isProcessingQueue.value = false
-            emitMessage("اكتملت معالجة الطابور: $downloaded بدأ تنزيله • $inspectedOnly فُحص مع حفظ القيود.")
         }
     }
 
     fun deduplicateInbox() {
-        viewModelScope.launch {
+        launchSafely {
             val removed = smartLinkInboxRepository.deduplicate()
             emitMessage(if (removed > 0) "تمت إزالة $removed رابط مكرر." else "لا توجد روابط مكررة في الصندوق.")
         }
     }
 
-    fun deleteInboxItem(id: String) = viewModelScope.launch { smartLinkInboxRepository.deleteItem(id) }
-    fun clearInbox() = viewModelScope.launch { smartLinkInboxRepository.clearAll() }
+    fun deleteInboxItem(id: String) { launchSafely { smartLinkInboxRepository.deleteItem(id) } }
+    fun clearInbox() { launchSafely { smartLinkInboxRepository.clearAll() } }
 
     fun getAllPlatformCapabilities(): List<PlatformCapability> = PlatformCapabilityRegistry.allCapabilities()
 
@@ -588,22 +660,28 @@ class MainAppViewModel(
             emitMessage("أدخل رابطاً أولاً.")
             return
         }
-        viewModelScope.launch {
+        launchSafely {
             _isAnalyzingMedia.value = true
             _showMediaAnalyzerSheet.value = true
-            val mediaAnalysis = smartMediaAnalyzer.analyze(url)
-            _activeMediaAnalysis.value = mediaAnalysis
-            _isAnalyzingMedia.value = false
+            try {
+                val mediaAnalysis = smartMediaAnalyzer.analyze(url)
+                _activeMediaAnalysis.value = mediaAnalysis
+            } finally {
+                _isAnalyzingMedia.value = false
+            }
         }
     }
 
     fun openSmartMediaAnalyzerFromReport(report: LinkInspectionReport) {
-        viewModelScope.launch {
+        launchSafely {
             _isAnalyzingMedia.value = true
             _showMediaAnalyzerSheet.value = true
-            val mediaAnalysis = smartMediaAnalyzer.analyzeFromInspection(report)
-            _activeMediaAnalysis.value = mediaAnalysis
-            _isAnalyzingMedia.value = false
+            try {
+                val mediaAnalysis = smartMediaAnalyzer.analyzeFromInspection(report)
+                _activeMediaAnalysis.value = mediaAnalysis
+            } finally {
+                _isAnalyzingMedia.value = false
+            }
         }
     }
 
@@ -639,7 +717,7 @@ class MainAppViewModel(
         val action = deferredCellularAction
         deferredCellularAction = null
         _pendingCellularConfirmation.value = null
-        viewModelScope.launch {
+        launchSafely {
             if (!proceedNowOnCellular) {
                 val cfg = preferencesRepository.preferences.first().schedulerConfig
                 preferencesRepository.setDownloadSchedulerConfig(cfg.copy(wifiOnly = true))
@@ -657,7 +735,7 @@ class MainAppViewModel(
     }
 
     private fun runWithCellularConsent(description: String, action: suspend () -> Unit) {
-        viewModelScope.launch {
+        launchSafely {
             val cfg = preferencesRepository.preferences.first().schedulerConfig
             val isMetered = networkMonitor.isCurrentlyConnected() && networkMonitor.isMeteredConnection()
             if (isMetered && cfg.allowCellular && !cfg.wifiOnly && cfg.askBeforeCellular) {
@@ -669,10 +747,12 @@ class MainAppViewModel(
         }
     }
 
-    fun pauseDownload(id: String) = viewModelScope.launch { downloadController.pauseDownload(id) }
-    fun pauseAllDownloads() = viewModelScope.launch {
-        downloadController.pauseAllActive()
-        emitMessage("تم إيقاف جميع التنزيلات الجارية مؤقتاً.")
+    fun pauseDownload(id: String) { launchSafely { downloadController.pauseDownload(id) } }
+    fun pauseAllDownloads() {
+        launchSafely {
+            downloadController.pauseAllActive()
+            emitMessage("تم إيقاف جميع التنزيلات الجارية مؤقتاً.")
+        }
     }
 
     fun resumeDownload(id: String) = runWithCellularConsent("استئناف مهمة التنزيل") {
@@ -684,44 +764,56 @@ class MainAppViewModel(
         emitMessage("تمت جدولة استئناف جميع المهام المتوقفة والفاشلة.")
     }
 
-    fun cancelDownloadTask(id: String) = viewModelScope.launch {
-        downloadController.cancelTask(id)
-        emitMessage("تم إلغاء التنزيل وحذف الملف المؤقت.")
+    fun cancelDownloadTask(id: String) {
+        launchSafely {
+            downloadController.cancelTask(id)
+            emitMessage("تم إلغاء التنزيل وحذف الملف المؤقت.")
+        }
     }
 
-    fun cancelSelectedDownloads(ids: Set<String>) = viewModelScope.launch {
-        if (ids.isEmpty()) return@launch
-        downloadController.cancelSelected(ids)
-        emitMessage("تم إلغاء ${ids.size} مهمة تنزيل.")
+    fun cancelSelectedDownloads(ids: Set<String>) {
+        launchSafely {
+            if (ids.isEmpty()) return@launchSafely
+            downloadController.cancelSelected(ids)
+            emitMessage("تم إلغاء ${ids.size} مهمة تنزيل.")
+        }
     }
 
-    fun deleteDownload(id: String) = viewModelScope.launch {
-        downloadController.cancelAndDelete(id)
-        refreshEnvironment(autoCheckClipboard = false)
+    fun deleteDownload(id: String) {
+        launchSafely {
+            downloadController.cancelAndDelete(id)
+            refreshEnvironment(autoCheckClipboard = false)
+        }
     }
 
-    fun changeDownloadPriority(id: String, priority: DownloadPriority) = viewModelScope.launch {
-        downloadController.updatePriority(id, priority)
+    fun changeDownloadPriority(id: String, priority: DownloadPriority) {
+        launchSafely { downloadController.updatePriority(id, priority) }
     }
 
-    fun moveDownloadInQueue(id: String, moveUp: Boolean) = viewModelScope.launch {
-        downloadController.moveTaskInQueue(id, moveUp)
+    fun moveDownloadInQueue(id: String, moveUp: Boolean) {
+        launchSafely { downloadController.moveTaskInQueue(id, moveUp) }
     }
 
-    fun clearDownloadHistory() = viewModelScope.launch {
-        downloadController.clearHistory()
-        emitMessage("تم مسح سجل التنزيلات المكتملة والملغاة.")
+    fun clearDownloadHistory() {
+        launchSafely {
+            downloadController.clearHistory()
+            emitMessage("تم مسح سجل التنزيلات المكتملة والملغاة.")
+        }
     }
 
-    fun clearDownloadErrorLogs() = viewModelScope.launch {
-        downloadController.clearErrorLogs()
-        emitMessage("تم مسح سجل أخطاء التنزيل.")
+    fun clearDownloadErrorLogs() {
+        launchSafely {
+            downloadController.clearErrorLogs()
+            emitMessage("تم مسح سجل أخطاء التنزيل.")
+        }
     }
 
-    fun updateSchedulerConfig(config: DownloadSchedulerConfig) = viewModelScope.launch {
-        preferencesRepository.setDownloadSchedulerConfig(config)
-        downloadController.dispatchNextQueuedTasks()
-        emitMessage("تم حفظ إعدادات مجدول التنزيلات.")
+    fun updateSchedulerConfig(config: DownloadSchedulerConfig) {
+        launchSafely {
+            preferencesRepository.setDownloadSchedulerConfig(config)
+            downloadController.dispatchNextQueuedTasks()
+            emitMessage("تم حفظ إعدادات مجدول التنزيلات.")
+        }
     }
 
     // Batch Download Pro
@@ -738,18 +830,19 @@ class MainAppViewModel(
     }
 
     fun importBatchFromSafUri(uri: Uri, source: LinkSource, fileName: String, contentResolver: ContentResolver) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafely(Dispatchers.IO) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val content = runCatching {
                 contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             }.getOrNull()
             if (content.isNullOrBlank()) {
                 emitMessage("تعذر قراءة الملف أو أنه فارغ.")
-                return@launch
+                return@launchSafely
             }
             val extracted = batchDownloadPlanner.extractEntries(content, source, fileName)
             if (extracted.isEmpty()) {
                 emitMessage("لم يتم العثور على روابط مدعومة داخل $fileName.")
-                return@launch
+                return@launchSafely
             }
             val merged = (_batchEntries.value + extracted).distinctBy { it.canonicalUrl }
             _batchEntries.value = merged
@@ -787,12 +880,15 @@ class MainAppViewModel(
 
     fun analyzeBatchEntries(preset: QualityPreset) {
         if (_isBatchBusy.value || _batchEntries.value.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely {
             _isBatchBusy.value = true
-            _batchEntries.value = batchDownloadPlanner.analyzeBatch(_batchEntries.value, preset)
-            _isBatchBusy.value = false
-            val ready = _batchEntries.value.count { it.canDownload }
-            emitMessage("اكتمل فحص القائمة: $ready رابط جاهز للتنزيل المباشر.")
+            try {
+                _batchEntries.value = batchDownloadPlanner.analyzeBatch(_batchEntries.value, preset)
+                val ready = _batchEntries.value.count { it.canDownload }
+                emitMessage("اكتمل فحص القائمة: $ready رابط جاهز للتنزيل المباشر.")
+            } finally {
+                _isBatchBusy.value = false
+            }
         }
     }
 
@@ -803,12 +899,15 @@ class MainAppViewModel(
         }
         runWithCellularConsent("بدء التنزيل الجماعي للملفات المحددة") {
             _isBatchBusy.value = true
-            val analyzed = batchDownloadPlanner.analyzeBatch(_batchEntries.value, preset)
-            _batchEntries.value = analyzed
-            val report = batchDownloadPlanner.executeBatch(analyzed, preset, priority, downloadController)
-            _batchReport.value = report
-            _isBatchBusy.value = false
-            emitMessage("اكتمل التنزيل الجماعي: بدأ تنزيل ${report.enqueuedCount} من أصل ${report.totalRequested}.")
+            try {
+                val analyzed = batchDownloadPlanner.analyzeBatch(_batchEntries.value, preset)
+                _batchEntries.value = analyzed
+                val report = batchDownloadPlanner.executeBatch(analyzed, preset, priority, downloadController)
+                _batchReport.value = report
+                emitMessage("اكتمل التنزيل الجماعي: بدأ تنزيل ${report.enqueuedCount} من أصل ${report.totalRequested}.")
+            } finally {
+                _isBatchBusy.value = false
+            }
         }
     }
 
@@ -819,17 +918,17 @@ class MainAppViewModel(
             emitMessage("الملف غير موجود على الجهاز.")
             return
         }
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             val ok = storageManager.copyFileToSafUri(file, targetUri)
             emitMessage(if (ok) "تم تصدير الملف إلى المجلد المختار بنجاح." else "تعذر تصدير الملف.")
         }
     }
 
-    fun deleteRecentLink(id: String) = viewModelScope.launch { linkHistoryRepository.deleteLink(id) }
-    fun clearRecentLinks() = viewModelScope.launch { linkHistoryRepository.clearLinks() }
+    fun deleteRecentLink(id: String) { launchSafely { linkHistoryRepository.deleteLink(id) } }
+    fun clearRecentLinks() { launchSafely { linkHistoryRepository.clearLinks() } }
 
     fun inspectMedia(title: String, uri: Uri) {
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             when (val res = mediaInspector.inspectMedia(uri)) {
                 is AppResult.Success -> _selectedInspection.value = title to res.data
                 is AppResult.Error -> emitMessage(res.message)
@@ -843,70 +942,79 @@ class MainAppViewModel(
 
     fun trimVideo(sourceUri: Uri, startMs: Long, endMs: Long, projectName: String) {
         if (_isBusyStudio.value) return
-        viewModelScope.launch {
+        launchSafely {
             _isBusyStudio.value = true
-            when (val res = videoTrimProcessor.trimVideo(sourceUri, startMs, endMs)) {
-                is AppResult.Success -> {
-                    projectManager.createProject(
-                        name = projectName.ifBlank { "قص فيديو" },
-                        type = ProjectType.VIDEO,
-                        sourceUri = sourceUri.toString(),
-                        outputUri = Uri.fromFile(res.data).toString(),
-                        notes = "قص من ${Formatters.formatDurationMs(startMs)} إلى ${Formatters.formatDurationMs(endMs)}"
-                    )
-                    notificationManager.postNotification("اكتمل قص الفيديو", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الاستوديو")
-                    refreshEnvironment(autoCheckClipboard = false)
-                    emitMessage("تم حفظ الفيديو الجديد: ${res.data.name}")
+            try {
+                when (val res = videoTrimProcessor.trimVideo(sourceUri, startMs, endMs)) {
+                    is AppResult.Success -> {
+                        projectManager.createProject(
+                            name = projectName.ifBlank { "قص فيديو" },
+                            type = ProjectType.VIDEO,
+                            sourceUri = sourceUri.toString(),
+                            outputUri = Uri.fromFile(res.data).toString(),
+                            notes = "قص من ${Formatters.formatDurationMs(startMs)} إلى ${Formatters.formatDurationMs(endMs)}"
+                        )
+                        notificationManager.postNotification("اكتمل قص الفيديو", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الاستوديو")
+                        refreshEnvironment(autoCheckClipboard = false)
+                        emitMessage("تم حفظ الفيديو الجديد: ${res.data.name}")
+                    }
+                    is AppResult.Error -> emitMessage(res.message)
                 }
-                is AppResult.Error -> emitMessage(res.message)
+            } finally {
+                _isBusyStudio.value = false
             }
-            _isBusyStudio.value = false
         }
     }
 
     fun extractOrTrimAudio(sourceUri: Uri, startMs: Long, endMs: Long?, projectName: String) {
         if (_isBusyStudio.value) return
-        viewModelScope.launch {
+        launchSafely {
             _isBusyStudio.value = true
-            when (val res = audioProcessor.extractOrTrimAudio(sourceUri, startMs, endMs)) {
-                is AppResult.Success -> {
-                    projectManager.createProject(
-                        name = projectName.ifBlank { "استخراج صوت" },
-                        type = ProjectType.AUDIO,
-                        sourceUri = sourceUri.toString(),
-                        outputUri = Uri.fromFile(res.data).toString(),
-                        notes = "ملف صوتي M4A غير مدمّر للأصل"
-                    )
-                    notificationManager.postNotification("اكتملت معالجة الصوت", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الصوت")
-                    refreshEnvironment(autoCheckClipboard = false)
-                    emitMessage("تم حفظ الملف الصوتي: ${res.data.name}")
+            try {
+                when (val res = audioProcessor.extractOrTrimAudio(sourceUri, startMs, endMs)) {
+                    is AppResult.Success -> {
+                        projectManager.createProject(
+                            name = projectName.ifBlank { "استخراج صوت" },
+                            type = ProjectType.AUDIO,
+                            sourceUri = sourceUri.toString(),
+                            outputUri = Uri.fromFile(res.data).toString(),
+                            notes = "ملف صوتي M4A غير مدمّر للأصل"
+                        )
+                        notificationManager.postNotification("اكتملت معالجة الصوت", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الصوت")
+                        refreshEnvironment(autoCheckClipboard = false)
+                        emitMessage("تم حفظ الملف الصوتي: ${res.data.name}")
+                    }
+                    is AppResult.Error -> emitMessage(res.message)
                 }
-                is AppResult.Error -> emitMessage(res.message)
+            } finally {
+                _isBusyStudio.value = false
             }
-            _isBusyStudio.value = false
         }
     }
 
     fun exportPhoto(sourceUri: Uri, config: PhotoEditConfig, projectName: String) {
         if (_isBusyStudio.value) return
-        viewModelScope.launch {
+        launchSafely {
             _isBusyStudio.value = true
-            when (val res = photoProcessor.exportProcessedPhoto(sourceUri, config)) {
-                is AppResult.Success -> {
-                    projectManager.createProject(
-                        name = projectName.ifBlank { "تعديل صورة" },
-                        type = ProjectType.PHOTO,
-                        sourceUri = sourceUri.toString(),
-                        outputUri = Uri.fromFile(res.data).toString(),
-                        notes = "تدوير ${config.rotationDegrees}° | تشبع ${"%.1f".format(config.saturation)}"
-                    )
-                    notificationManager.postNotification("تم حفظ الصورة", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الصور")
-                    refreshEnvironment(autoCheckClipboard = false)
-                    emitMessage("تم حفظ الصورة الجديدة: ${res.data.name}")
+            try {
+                when (val res = photoProcessor.exportProcessedPhoto(sourceUri, config)) {
+                    is AppResult.Success -> {
+                        projectManager.createProject(
+                            name = projectName.ifBlank { "تعديل صورة" },
+                            type = ProjectType.PHOTO,
+                            sourceUri = sourceUri.toString(),
+                            outputUri = Uri.fromFile(res.data).toString(),
+                            notes = "تدوير ${config.rotationDegrees}° | تشبع ${"%.1f".format(config.saturation)}"
+                        )
+                        notificationManager.postNotification("تم حفظ الصورة", res.data.name, AppNotificationManager.CHANNEL_STUDIO, "الصور")
+                        refreshEnvironment(autoCheckClipboard = false)
+                        emitMessage("تم حفظ الصورة الجديدة: ${res.data.name}")
+                    }
+                    is AppResult.Error -> emitMessage(res.message)
                 }
-                is AppResult.Error -> emitMessage(res.message)
+            } finally {
+                _isBusyStudio.value = false
             }
-            _isBusyStudio.value = false
         }
     }
 
@@ -927,7 +1035,7 @@ class MainAppViewModel(
     }
 
     fun exportSubtitles(asVtt: Boolean) {
-        viewModelScope.launch {
+        launchSafely {
             when (val res = subtitleProcessor.exportSubtitleFile(_subtitleCues.value, asVtt = asVtt)) {
                 is AppResult.Success -> {
                     projectManager.createProject(
@@ -946,7 +1054,7 @@ class MainAppViewModel(
 
     fun runAiQuery(prompt: String, deepThinking: Boolean) {
         aiJob?.cancel()
-        aiJob = viewModelScope.launch {
+        aiJob = launchSafely {
             aiService.streamPrompt(prompt, deepThinking).collect { event ->
                 _aiState.value = when (event) {
                     AiStreamEvent.Loading -> AiUiState.Loading
@@ -959,7 +1067,7 @@ class MainAppViewModel(
     }
 
     fun saveAiResultAsProject(title: String, content: String) {
-        viewModelScope.launch {
+        launchSafely {
             projectManager.createProject(
                 name = title.ifBlank { "خطة ذكية من فيديوهاتك" },
                 type = ProjectType.AI_PLAN,
@@ -969,10 +1077,10 @@ class MainAppViewModel(
         }
     }
 
-    fun deleteProject(id: String) = viewModelScope.launch { projectManager.deleteProject(id) }
+    fun deleteProject(id: String) { launchSafely { projectManager.deleteProject(id) } }
 
     fun clearTempCache() {
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             val freed = storageManager.clearTempCache()
             refreshEnvironment(autoCheckClipboard = false)
             emitMessage("تم تنظيف الملفات المؤقتة (${Formatters.formatBytes(freed)}).")
@@ -980,7 +1088,7 @@ class MainAppViewModel(
     }
 
     fun createBackup(targetUri: Uri?, encrypted: Boolean) {
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             when (val res = backupManager.createBackupToUri(targetUri, encrypted)) {
                 is AppResult.Success -> emitMessage("تم إنشاء النسخة الاحتياطية: ${res.data.fileName}")
                 is AppResult.Error -> emitMessage(res.message)
@@ -989,7 +1097,7 @@ class MainAppViewModel(
     }
 
     fun restoreBackup(sourceUri: Uri) {
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             when (val res = backupManager.restoreFromUri(sourceUri)) {
                 is AppResult.Success -> emitMessage("تمت استعادة ${res.data} عنصر بنجاح.")
                 is AppResult.Error -> emitMessage(res.message)
@@ -1002,11 +1110,11 @@ class MainAppViewModel(
     }.getOrDefault(false)
 
     fun toggleAutomationRule(id: String, enabled: Boolean) {
-        viewModelScope.launch { automationManager.setRuleEnabled(id, enabled) }
+        launchSafely { automationManager.setRuleEnabled(id, enabled) }
     }
 
     fun runAutomationRuleNow(id: String) {
-        viewModelScope.launch {
+        launchSafely(Dispatchers.IO) {
             val freed = automationManager.runRuleNow(id)
             refreshEnvironment(autoCheckClipboard = false)
             emitMessage(
@@ -1016,10 +1124,12 @@ class MainAppViewModel(
         }
     }
 
-    fun markAllNotificationsRead() = viewModelScope.launch { notificationRepository.markAllRead() }
-    fun clearNotifications() = viewModelScope.launch { notificationRepository.clearAll() }
+    fun markAllNotificationsRead() { launchSafely { notificationRepository.markAllRead() } }
+    fun clearNotifications() { launchSafely { notificationRepository.clearAll() } }
 
     private fun emitMessage(msg: String) {
-        viewModelScope.launch { _events.emit(msg) }
+        if (!_events.tryEmit(msg)) {
+            viewModelScope.launch { runCatching { _events.emit(msg) } }
+        }
     }
 }

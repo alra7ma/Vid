@@ -67,6 +67,7 @@ import com.vidiohatak.domain.TextOverlayItem
 import com.vidiohatak.domain.TimelineAudioTrack
 import com.vidiohatak.domain.WatermarkConfig
 import com.vidiohatak.domain.WatermarkKind
+import com.vidiohatak.ui.components.SliderSafety
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -141,13 +142,13 @@ fun TextTitlesPanel(
                 }
 
                 Text("حجم الخط: ${Formatters.wrapLtr("${fontSizeSp.roundToInt()} sp")}", style = MaterialTheme.typography.bodySmall)
-                Slider(value = fontSizeSp, onValueChange = { fontSizeSp = it }, valueRange = 16f..72f)
+                Slider(value = SliderSafety.safeSliderValue(fontSizeSp, 16f..72f), onValueChange = { fontSizeSp = it }, valueRange = 16f..72f)
 
                 Text("سُمك الإطار الخارجي: ${Formatters.wrapLtr("${strokeWidth.roundToInt()}")}", style = MaterialTheme.typography.bodySmall)
-                Slider(value = strokeWidth, onValueChange = { strokeWidth = it }, valueRange = 0f..10f)
+                Slider(value = SliderSafety.safeSliderValue(strokeWidth, 0f..10f), onValueChange = { strokeWidth = it }, valueRange = 0f..10f)
 
                 Text("شفافية الخلفية خلف النص: ${Formatters.wrapLtr("${(bgAlpha * 100).roundToInt()}%")}", style = MaterialTheme.typography.bodySmall)
-                Slider(value = bgAlpha, onValueChange = { bgAlpha = it }, valueRange = 0f..0.9f)
+                Slider(value = SliderSafety.safeSliderValue(bgAlpha, 0f..0.9f), onValueChange = { bgAlpha = it }, valueRange = 0f..0.9f)
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("ظل النص (Shadow)", style = MaterialTheme.typography.bodyMedium)
@@ -155,17 +156,27 @@ fun TextTitlesPanel(
                 }
 
                 Text("الموضع أفقياً / رأسياً: ${Formatters.wrapLtr("${(posX * 100).roundToInt()}% , ${(posY * 100).roundToInt()}%")}", style = MaterialTheme.typography.bodySmall)
-                Slider(value = posX, onValueChange = { posX = it }, valueRange = 0.1f..0.9f)
-                Slider(value = posY, onValueChange = { posY = it }, valueRange = 0.1f..0.9f)
+                Slider(value = SliderSafety.safeSliderValue(posX, 0.1f..0.9f), onValueChange = { posX = it }, valueRange = 0.1f..0.9f)
+                Slider(value = SliderSafety.safeSliderValue(posY, 0.1f..0.9f), onValueChange = { posY = it }, valueRange = 0.1f..0.9f)
 
+                val startRange = SliderSafety.safeSliderRange(0f, (safeMaxMs - 400L).toFloat().coerceAtLeast(100f))
+                val endRange = SliderSafety.safeSliderRange(300f, safeMaxMs.toFloat())
                 Text("الظهور من ${Formatters.wrapLtr(Formatters.formatDuration(startMs.roundToLong()))} إلى ${Formatters.wrapLtr(Formatters.formatDuration(endMs.roundToLong()))}", style = MaterialTheme.typography.bodySmall)
-                Slider(value = startMs.coerceIn(0f, safeMaxMs.toFloat()), onValueChange = {
-                    startMs = it
-                    if (endMs <= it + 300f) endMs = (it + 500f).coerceAtMost(safeMaxMs.toFloat())
-                }, valueRange = 0f..(safeMaxMs - 400L).toFloat().coerceAtLeast(100f))
-                Slider(value = endMs.coerceIn(300f, safeMaxMs.toFloat()), onValueChange = {
-                    if (it >= startMs + 300f) endMs = it
-                }, valueRange = 300f..safeMaxMs.toFloat())
+                Slider(
+                    value = SliderSafety.safeSliderValue(startMs, startRange),
+                    onValueChange = {
+                        startMs = it
+                        if (endMs <= it + 300f) endMs = (it + 500f).coerceAtMost(endRange.endInclusive)
+                    },
+                    valueRange = startRange
+                )
+                Slider(
+                    value = SliderSafety.safeSliderValue(endMs, endRange),
+                    onValueChange = {
+                        if (it >= startMs + 300f) endMs = it
+                    },
+                    valueRange = endRange
+                )
 
                 Text("حركة الدخول", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -481,15 +492,16 @@ fun AudioMusicVoiceoverPanel(
                     }
                     var vVol by remember(audio.voiceoverVolume) { mutableFloatStateOf(audio.voiceoverVolume) }
                     var vStart by remember(audio.voiceoverStartMs) { mutableFloatStateOf(audio.voiceoverStartMs.toFloat()) }
+                    val vStartRange = SliderSafety.safeSliderRange(0f, totalDurationMs.toFloat().coerceAtLeast(1000f))
                     Text("مستوى التعليق: ${Formatters.wrapLtr("${(vVol * 100).roundToInt()}%")}", style = MaterialTheme.typography.bodySmall)
-                    Slider(value = vVol, onValueChange = { vVol = it }, valueRange = 0f..2f, onValueChangeFinished = {
+                    Slider(value = SliderSafety.safeSliderValue(vVol, 0f..2f), onValueChange = { vVol = it }, valueRange = 0f..2f, onValueChangeFinished = {
                         onUpdateAudio { it.copy(voiceoverVolume = vVol) }
                     })
                     Text("يبدأ عند: ${Formatters.wrapLtr(Formatters.formatDuration(vStart.roundToLong()))}", style = MaterialTheme.typography.bodySmall)
                     Slider(
-                        value = vStart.coerceIn(0f, totalDurationMs.toFloat().coerceAtLeast(1000f)),
+                        value = SliderSafety.safeSliderValue(vStart, vStartRange),
                         onValueChange = { vStart = it },
-                        valueRange = 0f..totalDurationMs.toFloat().coerceAtLeast(1000f),
+                        valueRange = vStartRange,
                         onValueChangeFinished = { onUpdateAudio { it.copy(voiceoverStartMs = vStart.roundToLong()) } }
                     )
                 }

@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.vidiohatak.ai.AiVideoDirectorService
 import com.vidiohatak.ai.VidiohatakAiService
 import com.vidiohatak.audioeditor.AndroidTtsSynthesizer
 import com.vidiohatak.audioeditor.AudioFormatExporter
@@ -38,6 +39,7 @@ import com.vidiohatak.network.OkHttpClientProvider
 import com.vidiohatak.notifications.AppNotificationManager
 import com.vidiohatak.photostudio.PhotoProcessor
 import com.vidiohatak.photostudio.PhotoToVideoEngine
+import com.vidiohatak.photostudio.VisionOnnxModelManager
 import com.vidiohatak.platform.ClipboardHelper
 import com.vidiohatak.platform.MediaStoreScanner
 import com.vidiohatak.platform.StorageStatsHelper
@@ -45,7 +47,10 @@ import com.vidiohatak.projects.ProjectManager
 import com.vidiohatak.security.KeystoreCryptoManager
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.subtitle.SubtitleProcessor
+import com.vidiohatak.videoeditor.MultiTrackVideoExporter
 import com.vidiohatak.videoeditor.VideoBatchCutProcessor
+import com.vidiohatak.videoeditor.VideoEnhancementLabExporter
+import com.vidiohatak.videoeditor.VideoMotionAndStabilizationAnalyzer
 import com.vidiohatak.videoeditor.VideoReverseAndFreezeProcessor
 import com.vidiohatak.videoeditor.VideoStudioEngine
 import com.vidiohatak.videoeditor.VideoTrimProcessor
@@ -114,8 +119,13 @@ class AppContainer(context: Context) {
     val externalAudioSeparationClient = ExternalAudioSeparationClient(appContext, storageManager, okHttpClient)
     val photoProcessor = PhotoProcessor(appContext, storageManager)
     val photoToVideoEngine = PhotoToVideoEngine(appContext, storageManager)
+    val videoMotionAnalyzer = VideoMotionAndStabilizationAnalyzer(appContext)
+    val videoEnhancementLabExporter = VideoEnhancementLabExporter(appContext, storageManager)
+    val multiTrackVideoExporter = MultiTrackVideoExporter(appContext, storageManager)
+    val visionOnnxModelManager = VisionOnnxModelManager(appContext, okHttpClient)
     val subtitleProcessor = SubtitleProcessor(storageManager)
     val aiService = VidiohatakAiService()
+    val aiVideoDirectorService = AiVideoDirectorService()
     val projectManager = ProjectManager(projectRepository)
     val backupManager = BackupManager(
         context = appContext,

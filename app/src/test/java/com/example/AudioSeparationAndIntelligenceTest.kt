@@ -11,6 +11,9 @@ import com.vidiohatak.domain.SeparationStemType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
@@ -19,6 +22,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class AudioSeparationAndIntelligenceTest {
 
     @Test

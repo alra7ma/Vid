@@ -39,7 +39,11 @@ class StorageWorkspaceManager(
     }
 
     fun createDownloadFile(fileName: String): File {
-        val cleanName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "download_${System.currentTimeMillis()}" }
+        val cleanName = fileName
+            .replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_")
+            .replace("..", "_")
+            .trim('.', ' ')
+            .ifBlank { "download_${System.currentTimeMillis()}" }
         var candidate = File(downloadsDir, cleanName)
         if (candidate.exists()) {
             val dotIdx = cleanName.lastIndexOf('.')

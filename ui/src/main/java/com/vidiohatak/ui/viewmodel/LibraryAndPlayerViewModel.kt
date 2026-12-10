@@ -37,7 +37,11 @@ import com.vidiohatak.platform.MediaStoreScanner
 import com.vidiohatak.player.PlaylistTrackItem
 import com.vidiohatak.projects.ProjectManager
 import com.vidiohatak.storage.StorageWorkspaceManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -90,8 +94,25 @@ class LibraryAndPlayerViewModel(
     private val _selectedInspection = MutableStateFlow<Pair<String, MediaInspectionReport>?>(null)
     val selectedInspection: StateFlow<Pair<String, MediaInspectionReport>?> = _selectedInspection.asStateFlow()
 
-    private val _events = MutableSharedFlow<String>()
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _isRefreshing.value = false
+        _isScanningDuplicates.value = false
+        _events.tryEmit("حدث خطأ أثناء العملية: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+    }
+
+    private fun launchSafely(block: suspend CoroutineScope.() -> Unit): Job =
+        viewModelScope.launch(exceptionHandler) {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _events.tryEmit("تعذر تنفيذ العملية: ${t.localizedMessage ?: t.javaClass.simpleName}")
+            }
+        }
 
     val categories: StateFlow<List<MediaCategory>> = mediaLibraryRepository.categories.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), DefaultMediaCategories.ALL
@@ -158,7 +179,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun refreshLibrary() {
-        viewModelScope.launch {
+        launchSafely {
             _isRefreshing.value = true
             try {
                 mediaLibraryRepository.ensureDefaultCategories()
@@ -181,7 +202,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun registerPickedUri(uri: Uri, fallbackTitle: String) {
-        viewModelScope.launch {
+        launchSafely {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -222,7 +243,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun linkDeviceFolder(treeUri: Uri) {
-        viewModelScope.launch {
+        launchSafely {
             val granted = runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     treeUri,
@@ -244,7 +265,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun unlinkDeviceFolder(treeUri: String) {
-        viewModelScope.launch {
+        launchSafely {
             mediaLibraryRepository.removeLinkedFolder(treeUri)
             if (_searchQuery.value.folderFilter != null) {
                 _searchQuery.value = _searchQuery.value.copy(folderFilter = null)
@@ -350,7 +371,7 @@ class LibraryAndPlayerViewModel(
 
     fun scanDuplicates() {
         if (_isScanningDuplicates.value) return
-        viewModelScope.launch {
+        launchSafely {
             _isScanningDuplicates.value = true
             try {
                 val snapshot = enrichedMedia.value
@@ -363,6 +384,10 @@ class LibraryAndPlayerViewModel(
                 _duplicateGroups.value = withContext(Dispatchers.Default) {
                     DuplicateIntelligenceEngine.detectDuplicates(merged)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                emitEvent("تعذر فحص التكرارات: ${t.localizedMessage ?: t.javaClass.simpleName}")
             } finally {
                 _isScanningDuplicates.value = false
             }
@@ -370,7 +395,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun deleteDuplicateCopy(item: EnrichedMediaItem) {
-        viewModelScope.launch {
+        launchSafely {
             val deleted = withContext(Dispatchers.IO) {
                 val path = item.media.filePath
                 when {
@@ -399,7 +424,7 @@ class LibraryAndPlayerViewModel(
     }
 
     fun inspectMedia(title: String, uri: Uri) {
-        viewModelScope.launch {
+        launchSafely {
             when (val res = mediaInspector.inspectMedia(uri)) {
                 is AppResult.Success -> _selectedInspection.value = title to res.data
                 is AppResult.Error -> emitEvent(res.message)
@@ -544,6 +569,6 @@ class LibraryAndPlayerViewModel(
     }
 
     private fun emitEvent(msg: String) {
-        viewModelScope.launch { _events.emit(msg) }
+        _events.tryEmit(msg)
     }
 }

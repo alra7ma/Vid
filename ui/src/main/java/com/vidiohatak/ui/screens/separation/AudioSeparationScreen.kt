@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidiohatak.core.Formatters
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.PendingExternalUploadConsent
 
@@ -231,7 +232,7 @@ fun AudioSeparationScreen(
                         }
                     }
                     LinearProgressIndicator(
-                        progress = { busyProgress.coerceIn(0f, 1f) },
+                        progress = { SliderSafety.safeProgressFraction(busyProgress) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

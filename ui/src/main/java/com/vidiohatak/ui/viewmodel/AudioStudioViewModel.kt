@@ -1,6 +1,7 @@
 package com.vidiohatak.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,6 +30,9 @@ import com.vidiohatak.domain.TtsVoiceInfo
 import com.vidiohatak.domain.VideoToAudioJobSpec
 import com.vidiohatak.media.MediaInspector
 import com.vidiohatak.projects.ProjectManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,7 +62,9 @@ class AudioStudioViewModel(
     private var cachedMasteredPcm: DecodedPcmAudio? = null
     private var dspJob: Job? = null
 
-    private val _formatCapabilities = MutableStateFlow(AudioCapabilityInspector.inspectSupportedFormats())
+    private val _formatCapabilities = MutableStateFlow(
+        runCatching { AudioCapabilityInspector.inspectSupportedFormats() }.getOrDefault(emptyList())
+    )
     val formatCapabilities: StateFlow<List<AudioFormatCapability>> = _formatCapabilities.asStateFlow()
 
     // ---- 1. Video to Audio State ----
@@ -137,8 +143,41 @@ class AudioStudioViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _isBusy.value = false
+        _busyLabel.value = ""
+        _events.tryEmit("حدث خطأ أثناء العملية الصوتية: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+    }
+
+    private fun launchSafely(
+        resetBusyOnFinish: Boolean = false,
+        block: suspend CoroutineScope.() -> Unit
+    ): Job = viewModelScope.launch(exceptionHandler) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            _events.tryEmit("تعذر تنفيذ العملية الصوتية: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        } finally {
+            if (resetBusyOnFinish) {
+                _isBusy.value = false
+                _busyLabel.value = ""
+            }
+        }
+    }
+
+    private fun takeReadPermission(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+
     init {
-        ttsSynthesizer.initialize()
+        runCatching { ttsSynthesizer.initialize() }
     }
 
     fun loadInitialUriIfNeeded(uriStr: String?) {
@@ -153,9 +192,10 @@ class AudioStudioViewModel(
 
     fun setVideoToAudioSources(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        uris.forEach(::takeReadPermission)
         val strings = uris.map { it.toString() }
         _videoToAudioSpec.value = _videoToAudioSpec.value.copy(sourceUris = strings)
-        viewModelScope.launch {
+        launchSafely {
             val res = mediaInspector.inspectMedia(uris.first())
             if (res is AppResult.Success && res.data.durationMs > 0L) {
                 val dur = res.data.durationMs
@@ -178,7 +218,7 @@ class AudioStudioViewModel(
             _events.tryEmit("اختر ملف فيديو أو صوت واحد على الأقل.")
             return
         }
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ استخراج الصوت بصيغة ${spec.format.labelAr}..."
             val result = formatExporter.extractBatchFromMedia(spec) { idx, total, name ->
@@ -199,8 +239,6 @@ class AudioStudioViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(result.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
@@ -208,7 +246,8 @@ class AudioStudioViewModel(
 
     fun addEditorClips(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        uris.forEach(::takeReadPermission)
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ تحليل الموجة الصوتية للمقاطع..."
             val added = mutableListOf<AudioTimelineClip>()
@@ -240,8 +279,6 @@ class AudioStudioViewModel(
                 rebuildAudioTimelineAndDsp()
                 _events.tryEmit("تمت إضافة ${added.size} مقطع إلى المحرر الصوتي.")
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
@@ -318,7 +355,7 @@ class AudioStudioViewModel(
             _masterAfterMetrics.value = null
             return
         }
-        dspJob = viewModelScope.launch {
+        dspJob = launchSafely {
             val raw = withContext(Dispatchers.IO) {
                 val decodedList = clips.mapNotNull { clip ->
                     runCatching {
@@ -349,7 +386,7 @@ class AudioStudioViewModel(
     private fun recomputeDspOnly() {
         if (cachedRawPcm == null) return
         dspJob?.cancel()
-        dspJob = viewModelScope.launch {
+        dspJob = launchSafely {
             applyDspAndMasteringInMemory()
         }
     }
@@ -400,7 +437,7 @@ class AudioStudioViewModel(
             return
         }
         val fmt = _editorExportFormat.value
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ تصدير الصوت المعالج (${fmt.labelAr})..."
             when (val res = formatExporter.exportStereoPcm(
@@ -422,8 +459,6 @@ class AudioStudioViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
@@ -445,7 +480,7 @@ class AudioStudioViewModel(
     fun resumeProRecording() = proRecorder.resumeRecording()
 
     fun stopAndAutoSaveRecording(title: String = "تسجيل استوديو") {
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ حفظ التسجيل تلقائياً..."
             when (val res = proRecorder.stopAndAutoSave(title)) {
@@ -461,8 +496,6 @@ class AudioStudioViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
@@ -525,7 +558,7 @@ class AudioStudioViewModel(
         pitch: Float,
         format: AudioOutputFormat
     ) {
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ تحويل النص إلى ملف صوتي (${format.labelAr})..."
             when (val res = ttsSynthesizer.synthesizeToAudioFile(text, voiceName, rate, pitch, format)) {
@@ -541,8 +574,6 @@ class AudioStudioViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 

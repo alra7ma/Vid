@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidiohatak.core.Formatters
 import com.vidiohatak.domain.AudioMasteringPreset
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import kotlin.math.roundToInt
 
@@ -137,20 +138,20 @@ fun AudioEditorPanel(viewModel: AudioStudioViewModel) {
                 }
 
                 val selectedClip = clips.firstOrNull { it.id == selectedId } ?: clips.first()
-                val maxF = selectedClip.sourceDurationMs.coerceAtLeast(500L).toFloat()
+                val clipRangeBounds = SliderSafety.safeSliderRange(0f, selectedClip.sourceDurationMs.coerceAtLeast(500L).toFloat())
                 Text("قص المقطع المحدد: ${Formatters.wrapLtr("${Formatters.formatDurationMs(selectedClip.trimStartMs)} - ${Formatters.formatDurationMs(selectedClip.trimEndMs)}")}")
                 RangeSlider(
-                    value = selectedClip.trimStartMs.toFloat().coerceIn(0f, maxF)..selectedClip.trimEndMs.toFloat().coerceIn(0f, maxF),
+                    value = SliderSafety.safeClosedRange(selectedClip.trimStartMs.toFloat(), selectedClip.trimEndMs.toFloat(), clipRangeBounds),
                     onValueChange = { r ->
                         viewModel.updateEditorClip(selectedClip.id) {
                             it.copy(trimStartMs = r.start.toLong(), trimEndMs = r.endInclusive.toLong())
                         }
                     },
-                    valueRange = 0f..maxF
+                    valueRange = clipRangeBounds
                 )
                 Text("Crossfade مع المقطع التالي (${Formatters.wrapLtr("${selectedClip.crossfadeWithNextMs}ms")})")
                 Slider(
-                    value = selectedClip.crossfadeWithNextMs.toFloat(),
+                    value = SliderSafety.safeSliderValue(selectedClip.crossfadeWithNextMs.toFloat(), 0f..3000f),
                     onValueChange = { ms -> viewModel.updateEditorClip(selectedClip.id) { it.copy(crossfadeWithNextMs = ms.toLong()) } },
                     valueRange = 0f..3000f
                 )
@@ -181,7 +182,7 @@ fun AudioEditorPanel(viewModel: AudioStudioViewModel) {
             )
             AudioMetricsSummaryRow("قبل", beforeMetrics)
             AudioMetricsSummaryRow("بعد", afterMetrics)
-            if (isPlaying) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            if (isPlaying) LinearProgressIndicator(progress = { SliderSafety.safeProgressFraction(progress) }, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     enabled = clips.isNotEmpty(),
@@ -226,12 +227,12 @@ fun AudioEditorPanel(viewModel: AudioStudioViewModel) {
             when (activeGroup) {
                 DspToolGroup.BASICS_FADE -> {
                     Text("مستوى الصوت العام (${Formatters.wrapLtr("${(dsp.volumeGain * 100).roundToInt()}%")})")
-                    Slider(value = dsp.volumeGain, onValueChange = { v -> viewModel.updateDspConfig { it.copy(volumeGain = v) } }, valueRange = 0f..2.2f)
+                    Slider(value = SliderSafety.safeSliderValue(dsp.volumeGain, 0f..2.2f), onValueChange = { v -> viewModel.updateDspConfig { it.copy(volumeGain = v) } }, valueRange = 0f..2.2f)
                     Text("Fade In (${Formatters.wrapLtr("${dsp.fadeInMs}ms")}) / Fade Out (${Formatters.wrapLtr("${dsp.fadeOutMs}ms")})")
-                    Slider(value = dsp.fadeInMs.toFloat(), onValueChange = { v -> viewModel.updateDspConfig { it.copy(fadeInMs = v.toLong()) } }, valueRange = 0f..4000f)
-                    Slider(value = dsp.fadeOutMs.toFloat(), onValueChange = { v -> viewModel.updateDspConfig { it.copy(fadeOutMs = v.toLong()) } }, valueRange = 0f..4000f)
+                    Slider(value = SliderSafety.safeSliderValue(dsp.fadeInMs.toFloat(), 0f..4000f), onValueChange = { v -> viewModel.updateDspConfig { it.copy(fadeInMs = v.toLong()) } }, valueRange = 0f..4000f)
+                    Slider(value = SliderSafety.safeSliderValue(dsp.fadeOutMs.toFloat(), 0f..4000f), onValueChange = { v -> viewModel.updateDspConfig { it.copy(fadeOutMs = v.toLong()) } }, valueRange = 0f..4000f)
                     Text("اتساع الستيريو Stereo Width (${Formatters.wrapLtr("%.2fx".format(dsp.stereoWidth))})")
-                    Slider(value = dsp.stereoWidth, onValueChange = { v -> viewModel.updateDspConfig { it.copy(stereoWidth = v) } }, valueRange = 0f..2.0f)
+                    Slider(value = SliderSafety.safeSliderValue(dsp.stereoWidth, 0f..2.0f), onValueChange = { v -> viewModel.updateDspConfig { it.copy(stereoWidth = v) } }, valueRange = 0f..2.0f)
                 }
                 DspToolGroup.EQ_5_BAND -> {
                     EqSliderRow("60 Hz (Sub)", dsp.equalizer.subBass60HzDb) { db -> viewModel.updateDspConfig { it.copy(equalizer = it.equalizer.copy(subBass60HzDb = db)) } }
@@ -367,7 +368,7 @@ fun AudioMasteringPanel(viewModel: AudioStudioViewModel) {
 private fun EqSliderRow(label: String, valueDb: Float, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(Formatters.wrapLtr(label), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(110.dp))
-        Slider(value = valueDb, onValueChange = onChange, valueRange = -12f..12f, modifier = Modifier.weight(1f))
+        Slider(value = SliderSafety.safeSliderValue(valueDb, -12f..12f), onValueChange = onChange, valueRange = -12f..12f, modifier = Modifier.weight(1f))
         Text(Formatters.wrapLtr("%+.0fdB".format(valueDb)), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(44.dp))
     }
 }

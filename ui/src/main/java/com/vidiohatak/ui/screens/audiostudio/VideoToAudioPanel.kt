@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidiohatak.core.Formatters
 import com.vidiohatak.domain.AudioOutputFormat
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -152,19 +153,23 @@ fun VideoToAudioPanel(viewModel: AudioStudioViewModel) {
 
             if (!spec.extractFullAudio) {
                 val maxF = firstDurMs.coerceAtLeast(2000L).toFloat()
-                val startF = spec.trimStartMs.toFloat().coerceIn(0f, maxF)
-                val endF = (spec.trimEndMs?.toFloat() ?: maxF).coerceIn(startF, maxF)
+                val trimBounds = SliderSafety.safeSliderRange(0f, maxF)
+                val safeRange = SliderSafety.safeClosedRange(
+                    spec.trimStartMs.toFloat(),
+                    spec.trimEndMs?.toFloat() ?: maxF,
+                    trimBounds
+                )
                 Text(
-                    "الجزء المحدد: ${Formatters.wrapLtr("${Formatters.formatDurationMs(startF.toLong())} - ${Formatters.formatDurationMs(endF.toLong())}")}"
+                    "الجزء المحدد: ${Formatters.wrapLtr("${Formatters.formatDurationMs(safeRange.start.toLong())} - ${Formatters.formatDurationMs(safeRange.endInclusive.toLong())}")}"
                 )
                 RangeSlider(
-                    value = startF..endF,
+                    value = safeRange,
                     onValueChange = { r ->
                         viewModel.updateVideoToAudioSpec {
                             it.copy(trimStartMs = r.start.toLong(), trimEndMs = r.endInclusive.toLong())
                         }
                     },
-                    valueRange = 0f..maxF
+                    valueRange = trimBounds
                 )
             }
 

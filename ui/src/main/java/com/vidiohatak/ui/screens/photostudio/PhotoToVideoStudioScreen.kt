@@ -95,6 +95,7 @@ import com.vidiohatak.domain.MediaItem
 import com.vidiohatak.domain.MediaType
 import com.vidiohatak.domain.PhotoSlideItem
 import com.vidiohatak.ui.components.MediaThumbnailBox
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import kotlinx.coroutines.delay
 
@@ -147,28 +148,41 @@ fun PhotoToVideoStudioScreen(
     var totalDurMs by remember { mutableLongStateOf(0L) }
     var previewError by remember { mutableStateOf<String?>(null) }
 
-    val compositionPlayer = remember {
-        CompositionPlayer.Builder(context).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                }
-                override fun onPlayerError(error: PlaybackException) {
-                    previewError = error.localizedMessage ?: "تعذر تشغيل المعاينة"
-                }
-            })
+    val compositionPlayer = remember(context) {
+        runCatching {
+            CompositionPlayer.Builder(context).build()
+        }.getOrNull()
+    }
+
+    DisposableEffect(compositionPlayer) {
+        val player = compositionPlayer ?: return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                previewError = error.localizedMessage ?: "تعذر تشغيل المعاينة"
+            }
+        }
+        runCatching { player.addListener(listener) }
+        onDispose {
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { compositionPlayer.release() }
-    }
-
-    LaunchedEffect(previewRevision, slideshow.slides.size) {
+    LaunchedEffect(previewRevision, slideshow.slides.size, compositionPlayer) {
         previewError = null
+        val player = compositionPlayer
+        if (player == null) {
+            previewError = "المعاينة الحية غير متاحة على هذا الجهاز — يمكنك التصدير مباشرة."
+            return@LaunchedEffect
+        }
         if (slideshow.slides.isEmpty()) {
-            compositionPlayer.stop()
-            compositionPlayer.clearMediaItems()
+            runCatching {
+                player.stop()
+                player.clearMediaItems()
+            }
             totalDurMs = 0L
             currentPosMs = 0L
             return@LaunchedEffect
@@ -176,8 +190,8 @@ fun PhotoToVideoStudioScreen(
         val comp = viewModel.buildSlideshowComposition()
         if (comp != null) {
             runCatching {
-                compositionPlayer.setComposition(comp)
-                compositionPlayer.prepare()
+                player.setComposition(comp)
+                player.prepare()
                 totalDurMs = slideshow.totalDurationMs.coerceAtLeast(1000L)
             }.onFailure {
                 previewError = it.localizedMessage ?: "تعذر تجهيز المعاينة الحية"
@@ -185,12 +199,15 @@ fun PhotoToVideoStudioScreen(
         }
     }
 
-    LaunchedEffect(isPlaying, previewRevision) {
+    LaunchedEffect(isPlaying, previewRevision, compositionPlayer) {
+        val player = compositionPlayer ?: return@LaunchedEffect
         while (true) {
-            if (compositionPlayer.playbackState == Player.STATE_READY) {
-                currentPosMs = compositionPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = compositionPlayer.duration
-                if (dur > 0L) totalDurMs = dur
+            runCatching {
+                if (player.playbackState == Player.STATE_READY) {
+                    currentPosMs = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration
+                    if (dur > 0L) totalDurMs = dur
+                }
             }
             delay(200L)
         }
@@ -254,7 +271,7 @@ fun PhotoToVideoStudioScreen(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(progress = { exportState.progress }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { SliderSafety.safeProgressFraction(exportState.progress) }, modifier = Modifier.fillMaxWidth())
                 }
             }
         } else if (exportState.lastExportedFiles.isNotEmpty()) {
@@ -307,20 +324,29 @@ fun PhotoToVideoStudioScreen(
                         }
                     }
                 } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                player = compositionPlayer
-                            }
-                        },
-                        update = { pv -> if (pv.player !== compositionPlayer) pv.player = compositionPlayer },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (compositionPlayer != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    useController = false
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    player = compositionPlayer
+                                }
+                            },
+                            update = { pv -> if (pv.player !== compositionPlayer) pv.player = compositionPlayer },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = "المعاينة الحية غير متاحة على هذا الجهاز — يمكنك إنشاء MP4 مباشرة",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                     previewError?.let { err ->
                         Text(err, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.background(Color.Black.copy(alpha = 0.7f)).padding(8.dp))
                     }
@@ -329,15 +355,23 @@ fun PhotoToVideoStudioScreen(
         }
 
         if (slideshow.slides.isNotEmpty()) {
+            val sliderRange = SliderSafety.safeSliderRange(0f, totalDurMs.toFloat().coerceAtLeast(1000f))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                IconButton(onClick = { if (isPlaying) compositionPlayer.pause() else compositionPlayer.play() }) {
+                IconButton(
+                    onClick = {
+                        val player = compositionPlayer ?: return@IconButton
+                        runCatching { if (isPlaying) player.pause() else player.play() }
+                    },
+                    enabled = compositionPlayer != null
+                ) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "إيقاف" else "تشغيل")
                 }
                 Text(Formatters.wrapLtr(Formatters.formatDurationMs(currentPosMs)), style = MaterialTheme.typography.labelSmall)
                 Slider(
-                    value = currentPosMs.toFloat().coerceIn(0f, totalDurMs.toFloat().coerceAtLeast(1000f)),
-                    onValueChange = { compositionPlayer.seekTo(it.toLong()) },
-                    valueRange = 0f..totalDurMs.toFloat().coerceAtLeast(1000f),
+                    value = SliderSafety.safeSliderValue(currentPosMs.toFloat(), sliderRange),
+                    onValueChange = { pos -> runCatching { compositionPlayer?.seekTo(pos.toLong()) } },
+                    valueRange = sliderRange,
+                    enabled = compositionPlayer != null,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                 )
                 Text(Formatters.wrapLtr(Formatters.formatDurationMs(totalDurMs)), style = MaterialTheme.typography.labelSmall)

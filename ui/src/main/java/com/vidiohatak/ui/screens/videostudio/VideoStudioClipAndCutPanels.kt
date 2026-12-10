@@ -53,6 +53,7 @@ import com.vidiohatak.core.Formatters
 import com.vidiohatak.domain.MultiTrimRange
 import com.vidiohatak.domain.SplitMode
 import com.vidiohatak.domain.StudioTimelineClip
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.videoeditor.VideoSplitAndMultiTrimPlanner
 import kotlin.math.roundToLong
 
@@ -79,15 +80,22 @@ fun ClipBasicsAndMergePanel(
             return
         }
 
-        val maxDur = clip.sourceDurationMs.coerceAtLeast(1000L).toFloat()
-        var range by remember(clip.id, clip.trimStartMs, clip.trimEndMs) {
+        val boundsRange = SliderSafety.safeSliderRange(0f, clip.sourceDurationMs.coerceAtLeast(1000L).toFloat())
+        var range by remember(clip.id, clip.trimStartMs, clip.trimEndMs, boundsRange) {
             mutableStateOf(
-                clip.trimStartMs.toFloat().coerceIn(0f, maxDur) ..
-                    clip.trimEndMs.toFloat().coerceIn(250f, maxDur)
+                SliderSafety.safeClosedRange(
+                    clip.trimStartMs.toFloat(),
+                    clip.trimEndMs.toFloat(),
+                    boundsRange
+                )
             )
         }
+        val splitRange = SliderSafety.safeSliderRange(
+            250f,
+            (clip.trimmedSourceDurationMs - 250L).toFloat().coerceAtLeast(300f)
+        )
         var splitLocalMs by remember(clip.id, clip.trimmedSourceDurationMs) {
-            mutableFloatStateOf((clip.trimmedSourceDurationMs / 2f).coerceAtLeast(250f))
+            mutableFloatStateOf(SliderSafety.safeSliderValue(clip.trimmedSourceDurationMs / 2f, splitRange))
         }
 
         ElevatedCard(
@@ -108,10 +116,10 @@ fun ClipBasicsAndMergePanel(
                 )
                 if (clip.isImage) {
                     var imageSec by remember(clip.id, clip.outputDurationMs) {
-                        mutableFloatStateOf((clip.outputDurationMs / 1000f).coerceIn(1f, 20f))
+                        mutableFloatStateOf(SliderSafety.safeSliderValue(clip.outputDurationMs / 1000f, 1f..20f))
                     }
                     Slider(
-                        value = imageSec,
+                        value = SliderSafety.safeSliderValue(imageSec, 1f..20f),
                         onValueChange = { imageSec = it },
                         valueRange = 1f..20f,
                         onValueChangeFinished = {
@@ -120,11 +128,11 @@ fun ClipBasicsAndMergePanel(
                     )
                 } else {
                     RangeSlider(
-                        value = range,
+                        value = SliderSafety.safeClosedRange(range.start, range.endInclusive, boundsRange),
                         onValueChange = { next ->
                             if (next.endInclusive - next.start >= 300f) range = next
                         },
-                        valueRange = 0f..maxDur,
+                        valueRange = boundsRange,
                         onValueChangeFinished = {
                             onUpdateTrim(clip.id, range.start.roundToLong(), range.endInclusive.roundToLong())
                         },
@@ -142,9 +150,9 @@ fun ClipBasicsAndMergePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Slider(
-                            value = splitLocalMs.coerceIn(250f, (clip.trimmedSourceDurationMs - 250L).toFloat().coerceAtLeast(300f)),
+                            value = SliderSafety.safeSliderValue(splitLocalMs, splitRange),
                             onValueChange = { splitLocalMs = it },
-                            valueRange = 250f..(clip.trimmedSourceDurationMs - 250L).toFloat().coerceAtLeast(300f),
+                            valueRange = splitRange,
                             modifier = Modifier.weight(1f)
                         )
                         FilledTonalButton(
@@ -258,7 +266,10 @@ fun MultiTrimAndSplitterPanel(
     }
 
     val maxDur = clip.sourceDurationMs.coerceAtLeast(1000L).toFloat()
-    var newRange by remember(clip.id) { mutableStateOf(0f..(maxDur * 0.4f).coerceAtLeast(500f)) }
+    val multiBounds = SliderSafety.safeSliderRange(0f, maxDur)
+    var newRange by remember(clip.id, multiBounds) {
+        mutableStateOf(SliderSafety.safeClosedRange(0f, (maxDur * 0.4f).coerceAtLeast(500f), multiBounds))
+    }
 
     var splitMode by remember { mutableStateOf(SplitMode.TWO_PARTS) }
     var splitPointMs by remember(clip.id) { mutableFloatStateOf(maxDur / 2f) }
@@ -292,9 +303,9 @@ fun MultiTrimAndSplitterPanel(
                     style = MaterialTheme.typography.bodySmall
                 )
                 RangeSlider(
-                    value = newRange,
+                    value = SliderSafety.safeClosedRange(newRange.start, newRange.endInclusive, multiBounds),
                     onValueChange = { if (it.endInclusive - it.start >= 300f) newRange = it },
-                    valueRange = 0f..maxDur
+                    valueRange = multiBounds
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
@@ -357,11 +368,12 @@ fun MultiTrimAndSplitterPanel(
 
                 when (splitMode) {
                     SplitMode.TWO_PARTS -> {
+                        val splitRange = SliderSafety.safeSliderRange(300f, (maxDur - 300f).coerceAtLeast(350f))
                         Text("نقطة التقسيم: ${Formatters.wrapLtr(Formatters.formatDuration(splitPointMs.roundToLong()))}", style = MaterialTheme.typography.bodySmall)
                         Slider(
-                            value = splitPointMs.coerceIn(300f, (maxDur - 300f).coerceAtLeast(350f)),
+                            value = SliderSafety.safeSliderValue(splitPointMs, splitRange),
                             onValueChange = { splitPointMs = it },
-                            valueRange = 300f..(maxDur - 300f).coerceAtLeast(350f)
+                            valueRange = splitRange
                         )
                     }
                     SplitMode.EQUAL_PARTS -> {

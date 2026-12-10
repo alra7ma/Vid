@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidiohatak.core.Formatters
 import com.vidiohatak.ui.components.SectionCard
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import kotlin.math.roundToInt
 
@@ -343,7 +344,7 @@ fun ModelsAndExternalCloudPanel(
 
                         Spacer(Modifier.height(4.dp))
                         if (isDownloadingThis) {
-                            LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
+                            LinearProgressIndicator(progress = { SliderSafety.safeProgressFraction(downloadProgress) }, modifier = Modifier.fillMaxWidth())
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(downloadSizeNote, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
                                 OutlinedButton(onClick = viewModel::cancelModelDownload) {

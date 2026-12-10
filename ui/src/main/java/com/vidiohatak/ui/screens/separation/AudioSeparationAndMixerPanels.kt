@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
@@ -27,8 +29,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -58,6 +58,7 @@ import com.vidiohatak.domain.SeparatedStemTrack
 import com.vidiohatak.domain.SeparationQualityMode
 import com.vidiohatak.domain.SeparationTaskMode
 import com.vidiohatak.ui.components.SectionCard
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import java.io.File
 import kotlin.math.roundToInt
@@ -261,7 +262,8 @@ fun AudioSeparationAndMixerPanel(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            LinearProgressIndicator(progress = { previewProgress }, modifier = Modifier.fillMaxWidth())
+                            val safeProg = SliderSafety.safeProgressFraction(previewProgress)
+                            LinearProgressIndicator(progress = { safeProg }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -393,7 +395,7 @@ private fun StemMixerTrackRow(
                     label = { Text(if (track.muted) "مكتوم" else "كتم") },
                     leadingIcon = {
                         Icon(
-                            if (track.muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            if (track.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -417,7 +419,7 @@ private fun StemMixerTrackRow(
                     modifier = Modifier.width(96.dp)
                 )
                 Slider(
-                    value = track.gain,
+                    value = SliderSafety.safeSliderValue(track.gain, 0f..2f),
                     onValueChange = onGainChange,
                     valueRange = 0f..2f,
                     modifier = Modifier.weight(1f)

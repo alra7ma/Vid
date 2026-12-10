@@ -115,7 +115,7 @@ fun LibraryGridMediaCard(
             }
 
             if (item.metadata.lastPositionMs > 0L && item.effectiveDurationMs > 0L) {
-                val frac = (item.metadata.lastPositionMs.toFloat() / item.effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
+                val frac = SliderSafety.safeProgressFraction(item.metadata.lastPositionMs, item.effectiveDurationMs)
                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(3.dp))
             }
 
@@ -223,7 +223,7 @@ fun LibraryListMediaCard(
             }
 
             if (item.metadata.lastPositionMs > 0L && item.effectiveDurationMs > 0L) {
-                val frac = (item.metadata.lastPositionMs.toFloat() / item.effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
+                val frac = SliderSafety.safeProgressFraction(item.metadata.lastPositionMs, item.effectiveDurationMs)
                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
             }
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhotoFilter
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +91,7 @@ import com.vidiohatak.player.VidiohatakMediaPlayer
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.ui.R
 import com.vidiohatak.ui.components.SectionCard
+import com.vidiohatak.ui.components.SliderSafety
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -157,6 +160,20 @@ fun StudioHubScreen(
                             onClick = { onOpenTool("ai") }
                         )
                         StudioToolRow(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "صناعة الفيديو الذكي والمونتاج التلقائي (AI Creator)",
+                            subtitle = "منشئ تلقائي، المخرج الذكي، Beat Sync، فيديوهات قصيرة 9:16، وثائقي، إعلانات، عروض وأغلفة",
+                            tag = "tool_ai_creator_card",
+                            onClick = { onOpenTool("aicreator") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.Layers,
+                            title = "المحرر الاحترافي متعدد المسارات (Multi-Track)",
+                            subtitle = "9 مسارات مستقلة، Keyframes و6 منحنيات، Motion Graphics، تركيب وطبقات، Color Master وScopes وHDR",
+                            tag = "tool_multitrack_card",
+                            onClick = { onOpenTool("multitrack") }
+                        )
+                        StudioToolRow(
                             icon = Icons.Default.ContentCut,
                             title = "استوديو تحرير الفيديو (ULTRA MEDIA STUDIO)",
                             subtitle = "قص متعدد، تقسيم، دمج، 10 انتقالات، سرعة ومنحنيات، عكس، 16 مؤثراً، نصوص عربية وعلامة مائية",
@@ -190,6 +207,27 @@ fun StudioHubScreen(
                             subtitle = "تحويل الصور إلى فيديو احترافي مع Ken Burns، انتقالات، 9 قوالب، موسيقى ومزامنة وتعليق صوتي حتى 4K",
                             tag = "tool_photo_to_video_card",
                             onClick = { onOpenTool("phototovideo") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.AutoFixHigh,
+                            title = "مختبر تحسين الفيديو وLUTs (Enhancement Lab)",
+                            subtitle = "تثبيت الاهتزاز، تقليل التشويش، معالجة الضغط، توازن الأبيض، LUTs .cube، رفع الدقة واستيفاء الإطارات",
+                            tag = "tool_visual_lab_card",
+                            onClick = { onOpenTool("visuallab") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.Layers,
+                            title = "العزل البصري وكروما (AI Visual Isolation)",
+                            subtitle = "إزالة وتغيير وتمويه الخلفية، Green Screen، فرشاة القناع اليدوي، ونماذج ONNX",
+                            tag = "tool_visual_isolation_card",
+                            onClick = { onOpenTool("visualisolation") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.VisibilityOff,
+                            title = "التتبع الذكي والخصوصية البصرية",
+                            subtitle = "تتبع الأهداف والشعارات وتصحيح المسار يدوياً، وطمس الوجوه واللوحات وأرقام الهواتف تلقائياً",
+                            tag = "tool_motion_privacy_card",
+                            onClick = { onOpenTool("motionprivacy") }
                         )
                         StudioToolRow(
                             icon = Icons.Default.Subtitles,
@@ -379,14 +417,16 @@ fun VideoEditorScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(12.dp))
+                val trimBounds = SliderSafety.safeSliderRange(0f, durationMs.toFloat().coerceAtLeast(1000f))
+                val safeRange = SliderSafety.safeClosedRange(range.start, range.endInclusive, trimBounds)
                 Text(
-                    text = "من ${Formatters.formatDurationMs(range.start.toLong())} إلى ${Formatters.formatDurationMs(range.endInclusive.toLong())}",
+                    text = "من ${Formatters.formatDurationMs(safeRange.start.toLong())} إلى ${Formatters.formatDurationMs(safeRange.endInclusive.toLong())}",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 RangeSlider(
-                    value = range,
+                    value = safeRange,
                     onValueChange = { range = it },
-                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1000f)
+                    valueRange = trimBounds
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
@@ -468,12 +508,14 @@ fun AudioEditorScreen(
                     Switch(checked = fullExtract, onCheckedChange = { fullExtract = it })
                 }
                 if (!fullExtract) {
+                    val audioBounds = SliderSafety.safeSliderRange(0f, durationMs.toFloat().coerceAtLeast(1000f))
+                    val safeRange = SliderSafety.safeClosedRange(range.start, range.endInclusive, audioBounds)
                     Spacer(Modifier.height(8.dp))
-                    Text("النطاق: ${Formatters.formatDurationMs(range.start.toLong())} - ${Formatters.formatDurationMs(range.endInclusive.toLong())}")
+                    Text("النطاق: ${Formatters.formatDurationMs(safeRange.start.toLong())} - ${Formatters.formatDurationMs(safeRange.endInclusive.toLong())}")
                     RangeSlider(
-                        value = range,
+                        value = safeRange,
                         onValueChange = { range = it },
-                        valueRange = 0f..durationMs.toFloat().coerceAtLeast(1000f)
+                        valueRange = audioBounds
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -579,11 +621,11 @@ fun PhotoStudioScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("السطوع")
-                    Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -80f..80f)
+                    Slider(value = SliderSafety.safeSliderValue(brightness, -80f..80f), onValueChange = { brightness = it }, valueRange = -80f..80f)
                     Text("التباين")
-                    Slider(value = contrast, onValueChange = { contrast = it }, valueRange = 0.5f..1.8f)
+                    Slider(value = SliderSafety.safeSliderValue(contrast, 0.5f..1.8f), onValueChange = { contrast = it }, valueRange = 0.5f..1.8f)
                     Text("التشبع اللوني")
-                    Slider(value = saturation, onValueChange = { saturation = it }, valueRange = 0f..2f)
+                    Slider(value = SliderSafety.safeSliderValue(saturation, 0f..2f), onValueChange = { saturation = it }, valueRange = 0f..2f)
 
                     Spacer(Modifier.height(10.dp))
                     Button(

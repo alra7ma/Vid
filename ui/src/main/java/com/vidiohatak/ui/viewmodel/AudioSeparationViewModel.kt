@@ -1,6 +1,7 @@
 package com.vidiohatak.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
@@ -28,6 +29,8 @@ import com.vidiohatak.domain.SeparationTaskMode
 import com.vidiohatak.media.MediaInspector
 import com.vidiohatak.projects.ProjectManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -80,7 +83,19 @@ class AudioSeparationViewModel(
     // ---- Model Catalog & Installed Models ----
     val catalogModels: List<SeparationModelSpec> = modelManager.getCatalog()
 
-    private val _deviceCapabilities = MutableStateFlow(modelManager.inspectDeviceCapabilities())
+    private val _deviceCapabilities = MutableStateFlow(
+        runCatching { modelManager.inspectDeviceCapabilities() }
+            .getOrDefault(
+                DeviceMlCapabilities(
+                    supportedAbis = emptyList(),
+                    is64Bit = false,
+                    totalRamMb = 0L,
+                    availableRamMb = 0L,
+                    freeStorageMb = 0L,
+                    onnxRuntimeVersion = "غير متاح"
+                )
+            )
+    )
     val deviceCapabilities: StateFlow<DeviceMlCapabilities> = _deviceCapabilities.asStateFlow()
 
     private val _installedModels = MutableStateFlow<List<InstalledSeparationModel>>(emptyList())
@@ -148,6 +163,35 @@ class AudioSeparationViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _isBusy.value = false
+        _busyProgress.value = 0f
+        _busyLabel.value = ""
+        _downloadingModelId.value = null
+        _downloadProgress.value = 0f
+        _downloadSizeNote.value = ""
+        _events.tryEmit("حدث خطأ أثناء العملية: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+    }
+
+    private fun launchSafely(
+        resetBusyOnFinish: Boolean = false,
+        block: suspend CoroutineScope.() -> Unit
+    ): Job = viewModelScope.launch(exceptionHandler) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            _events.tryEmit("تعذر تنفيذ العملية: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        } finally {
+            if (resetBusyOnFinish) {
+                _isBusy.value = false
+                _busyProgress.value = 0f
+                _busyLabel.value = ""
+            }
+        }
+    }
+
     init {
         refreshInstalledModels()
     }
@@ -159,7 +203,7 @@ class AudioSeparationViewModel(
     }
 
     fun refreshInstalledModels() {
-        viewModelScope.launch {
+        launchSafely {
             _deviceCapabilities.value = withContext(Dispatchers.IO) {
                 modelManager.inspectDeviceCapabilities()
             }
@@ -173,13 +217,19 @@ class AudioSeparationViewModel(
     }
 
     fun selectSourceUri(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
         _sourceUri.value = uri.toString()
         _stems.value = emptyList()
         cachedStemPcmMap = emptyMap()
         _intelligenceReport.value = null
         previewPlayer.stop()
 
-        viewModelScope.launch {
+        launchSafely {
             val resolvedName = resolveDisplayName(uri)
             val resolvedSize = resolveFileSize(uri)
             _sourceTitle.value = resolvedName
@@ -222,7 +272,7 @@ class AudioSeparationViewModel(
             _events.tryEmit("يوجد تنزيل نموذج قيد التقدم بالفعل.")
             return
         }
-        downloadJob = viewModelScope.launch {
+        downloadJob = launchSafely {
             _downloadingModelId.value = spec.id
             _downloadProgress.value = 0f
             _downloadSizeNote.value = "جارٍ التحضير لتنزيل ${spec.fileName}..."
@@ -259,7 +309,13 @@ class AudioSeparationViewModel(
     }
 
     fun importLocalOnnxModel(uri: Uri) {
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             _isBusy.value = true
             _busyProgress.value = 0.4f
             _busyLabel.value = "فحص ملف ONNX ومصفوفات الإدخال والإخراج..."
@@ -272,15 +328,14 @@ class AudioSeparationViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyProgress.value = 0f
-            _busyLabel.value = ""
         }
     }
 
     fun deleteInstalledModel(model: InstalledSeparationModel) {
-        viewModelScope.launch(Dispatchers.IO) {
-            modelManager.deleteModel(model)
+        launchSafely {
+            withContext(Dispatchers.IO) {
+                modelManager.deleteModel(model)
+            }
             refreshInstalledModels()
             _events.tryEmit("تم حذف ملف النموذج ${model.spec.fileName}")
         }
@@ -331,31 +386,25 @@ class AudioSeparationViewModel(
         val uriStr = _sourceUri.value ?: return
 
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyProgress.value = 0.05f
             _busyLabel.value = "بدء الإرسال للخدمة الخارجية بموافقتك..."
-            try {
-                when (
-                    val res = externalClient.separateViaExternalEndpoint(
-                        config = consent.config,
-                        sourceUri = Uri.parse(uriStr),
-                        sourceTitle = consent.fileName,
-                        taskMode = _taskMode.value,
-                        qualityMode = _qualityMode.value,
-                        userApprovedUpload = true
-                    ) { p, msg ->
-                        _busyProgress.value = p
-                        _busyLabel.value = msg
-                    }
-                ) {
-                    is AppResult.Success -> onSeparationCompleted(res.data)
-                    is AppResult.Error -> _events.tryEmit(res.message)
+            when (
+                val res = externalClient.separateViaExternalEndpoint(
+                    config = consent.config,
+                    sourceUri = Uri.parse(uriStr),
+                    sourceTitle = consent.fileName,
+                    taskMode = _taskMode.value,
+                    qualityMode = _qualityMode.value,
+                    userApprovedUpload = true
+                ) { p, msg ->
+                    _busyProgress.value = p
+                    _busyLabel.value = msg
                 }
-            } finally {
-                _isBusy.value = false
-                _busyProgress.value = 0f
-                _busyLabel.value = ""
+            ) {
+                is AppResult.Success -> onSeparationCompleted(res.data)
+                is AppResult.Error -> _events.tryEmit(res.message)
             }
         }
     }
@@ -363,7 +412,7 @@ class AudioSeparationViewModel(
     private fun executeLocalOnnxSeparation(uri: Uri, model: InstalledSeparationModel) {
         activeJob?.cancel()
         previewPlayer.stop()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyProgress.value = 0.02f
             _busyLabel.value = "بدء الفصل الصوتي المحلي عبر ${model.spec.displayName}..."
@@ -385,10 +434,6 @@ class AudioSeparationViewModel(
                 }
             } catch (_: CancellationException) {
                 _events.tryEmit("تم إلغاء عملية الفصل الصوتي.")
-            } finally {
-                _isBusy.value = false
-                _busyProgress.value = 0f
-                _busyLabel.value = ""
             }
         }
     }
@@ -443,7 +488,7 @@ class AudioSeparationViewModel(
     }
 
     fun exportSingleStem(track: SeparatedStemTrack) {
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ حفظ مسار ${track.stemType.labelAr}..."
             when (val res = stemMixer.saveSingleStem(track, _mixerExportFormat.value)) {
@@ -459,15 +504,13 @@ class AudioSeparationViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
     fun exportMergedStemMix() {
         val current = _stems.value
         if (current.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ دمج المسارات وتصدير المزيج النهائي..."
             when (val res = stemMixer.exportMergedMix(current, _mixerExportFormat.value, title = "مزيج ${_sourceTitle.value}")) {
@@ -483,15 +526,13 @@ class AudioSeparationViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
     fun exportAllStemsBatch() {
         val current = _stems.value
         if (current.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyLabel.value = "جارٍ تصدير جميع المسارات دفعة واحدة..."
             when (val res = stemMixer.exportAllStemsBatch(current, _mixerExportFormat.value)) {
@@ -509,8 +550,6 @@ class AudioSeparationViewModel(
                 }
                 is AppResult.Error -> _events.tryEmit(res.message)
             }
-            _isBusy.value = false
-            _busyLabel.value = ""
         }
     }
 
@@ -523,7 +562,7 @@ class AudioSeparationViewModel(
             return
         }
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
+        activeJob = launchSafely(resetBusyOnFinish = true) {
             _isBusy.value = true
             _busyProgress.value = 0.25f
             _busyLabel.value = "تحليل BPM، الإيقاع، الصمت، والتكرارات الموسيقية..."
@@ -549,10 +588,6 @@ class AudioSeparationViewModel(
                 _events.tryEmit("تم إلغاء تحليل الذكاء الصوتي.")
             } catch (t: Throwable) {
                 _events.tryEmit("فشل تحليل الذكاء الصوتي: ${t.localizedMessage ?: "خطأ"}")
-            } finally {
-                _isBusy.value = false
-                _busyProgress.value = 0f
-                _busyLabel.value = ""
             }
         }
     }
