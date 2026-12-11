@@ -19,5 +19,9 @@ android {
 dependencies {
   implementation(project(":core"))
   implementation(project(":domain"))
+  implementation(project(":storage"))
+  implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.documentfile)
+  implementation(libs.moshi.kotlin)
   implementation(libs.kotlinx.coroutines.android)
 }

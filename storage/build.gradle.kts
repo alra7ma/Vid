@@ -22,5 +22,6 @@ dependencies {
   implementation(project(":platform"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.documentfile)
+  implementation(libs.moshi.kotlin)
   implementation(libs.kotlinx.coroutines.android)
 }

@@ -2,9 +2,9 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +20,7 @@ import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.ManagementEcosystemViewModel
 import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import com.vidiohatak.ui.viewmodel.ProCameraViewModel
@@ -27,7 +28,7 @@ import com.vidiohatak.ui.viewmodel.SpeechVideoIntelligenceViewModel
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
 import com.vidiohatak.ui.viewmodel.VisualLabViewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var incomingSharedPayload by mutableStateOf<SharedLinkPayload?>(null)
     private var incomingShortcutAction by mutableStateOf<ShortcutAction?>(null)
     private var launchEventSeq by mutableStateOf(0)
@@ -280,6 +281,40 @@ class MainActivity : ComponentActivity() {
             }
         )[ProCameraViewModel::class.java]
 
+        val managementViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return ManagementEcosystemViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        smartStorageAnalyzer = container.smartStorageAnalyzer,
+                        mediaRecoveryManager = container.mediaRecoveryManager,
+                        vaultManager = container.privateVaultManager,
+                        projectRepository = container.projectRepository,
+                        projectCoordinator = container.projectWorkspaceCoordinator,
+                        downloadRepository = container.downloadRepository,
+                        preferencesRepository = container.preferencesRepository,
+                        mediaLibraryRepository = container.mediaLibraryRepository,
+                        workflowRecipeEngine = container.workflowRecipeEngine,
+                        assistantCommandRouter = container.assistantCommandRouter,
+                        aiService = container.aiService,
+                        lanServerManager = container.lanTransferServerManager,
+                        shareAndCastHelper = container.shareAndCastHelper,
+                        capabilityCenter = container.deviceCapabilityCenter,
+                        onnxModelManager = container.onnxModelManager,
+                        visionOnnxModelManager = container.visionOnnxModelManager,
+                        audioFormatExporter = container.audioFormatExporter,
+                        audioProcessor = container.audioProcessor,
+                        backupManager = container.backupManager,
+                        notificationManager = container.notificationManager,
+                        networkMonitor = container.networkMonitor
+                    ) as T
+                }
+            }
+        )[ManagementEcosystemViewModel::class.java]
+
         setContent {
             VidiohatakAppRoot(
                 mainViewModel = mainViewModel,
@@ -293,6 +328,7 @@ class MainActivity : ComponentActivity() {
                 aiVideoCreatorViewModel = aiVideoCreatorViewModel,
                 speechIntelligenceViewModel = speechIntelligenceViewModel,
                 proCameraViewModel = proCameraViewModel,
+                managementViewModel = managementViewModel,
                 settingsViewModel = settingsViewModel,
                 mediaInspector = container.mediaInspector,
                 storageManager = container.storageManager,

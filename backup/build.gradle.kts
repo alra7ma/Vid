@@ -22,6 +22,7 @@ dependencies {
   implementation(project(":security"))
   implementation(project(":storage"))
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.documentfile)
   implementation(libs.moshi.kotlin)
   implementation(libs.kotlinx.coroutines.android)
 }

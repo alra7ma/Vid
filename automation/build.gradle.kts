@@ -23,5 +23,6 @@ dependencies {
   implementation(project(":notifications"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.moshi.kotlin)
   implementation(libs.kotlinx.coroutines.android)
 }

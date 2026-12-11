@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.Context
 import com.vidiohatak.ai.AiVideoDirectorService
+import com.vidiohatak.ai.AssistantCommandRouter
 import com.vidiohatak.ai.SpeechVideoIntelligenceService
 import com.vidiohatak.ai.VidiohatakAiService
 import com.vidiohatak.audioeditor.AndroidTtsSynthesizer
@@ -16,6 +17,7 @@ import com.vidiohatak.audioeditor.ProAudioRecorder
 import com.vidiohatak.audioeditor.StemMixerAndExporter
 import com.vidiohatak.automation.AutomationDependencies
 import com.vidiohatak.automation.AutomationManager
+import com.vidiohatak.automation.WorkflowRecipeEngine
 import com.vidiohatak.backup.BackupManager
 import com.vidiohatak.data.DataStorePreferencesRepository
 import com.vidiohatak.data.RoomAutomationRepository
@@ -33,8 +35,10 @@ import com.vidiohatak.downloader.DownloaderDependencies
 import com.vidiohatak.downloader.SmartMediaAnalyzer
 import com.vidiohatak.linkresolver.RealLinkResolver
 import com.vidiohatak.linkresolver.SmartLinkImportParser
+import com.vidiohatak.media.DeviceCapabilityCenter
 import com.vidiohatak.media.MediaIndexingEngine
 import com.vidiohatak.media.MediaInspector
+import com.vidiohatak.network.LanTransferServerManager
 import com.vidiohatak.network.NetworkMonitor
 import com.vidiohatak.network.OkHttpClientProvider
 import com.vidiohatak.notifications.AppNotificationManager
@@ -42,10 +46,16 @@ import com.vidiohatak.photostudio.PhotoProcessor
 import com.vidiohatak.photostudio.PhotoToVideoEngine
 import com.vidiohatak.photostudio.VisionOnnxModelManager
 import com.vidiohatak.platform.ClipboardHelper
+import com.vidiohatak.platform.MediaStorePublisher
 import com.vidiohatak.platform.MediaStoreScanner
+import com.vidiohatak.platform.ShareAndCastHelper
 import com.vidiohatak.platform.StorageStatsHelper
 import com.vidiohatak.projects.ProjectManager
+import com.vidiohatak.projects.ProjectWorkspaceCoordinator
 import com.vidiohatak.security.KeystoreCryptoManager
+import com.vidiohatak.security.PrivateVaultManager
+import com.vidiohatak.storage.MediaRecoveryManager
+import com.vidiohatak.storage.SmartStorageAnalyzer
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.subtitle.SubtitleProcessor
 import com.vidiohatak.videoeditor.MultiTrackVideoExporter
@@ -90,8 +100,13 @@ class AppContainer(context: Context) {
     val clipboardHelper = ClipboardHelper(appContext)
     val storageStatsHelper = StorageStatsHelper(appContext)
     val mediaStoreScanner = MediaStoreScanner(appContext)
+    val mediaStorePublisher = MediaStorePublisher(appContext)
+    val shareAndCastHelper = ShareAndCastHelper(appContext)
     val storageManager = StorageWorkspaceManager(appContext, storageStatsHelper)
-    val cryptoManager = KeystoreCryptoManager()
+    val smartStorageAnalyzer = SmartStorageAnalyzer(appContext, storageManager)
+    val mediaRecoveryManager = MediaRecoveryManager(appContext, storageManager)
+    val cryptoManager = KeystoreCryptoManager(appContext)
+    val privateVaultManager = PrivateVaultManager(appContext, cryptoManager)
 
     val notificationManager = AppNotificationManager(appContext, notificationRepository)
     val linkResolver = RealLinkResolver(okHttpClient)
@@ -106,6 +121,7 @@ class AppContainer(context: Context) {
     )
 
     val mediaInspector = MediaInspector(appContext)
+    val deviceCapabilityCenter = DeviceCapabilityCenter(appContext)
     val mediaIndexingEngine = MediaIndexingEngine(appContext, mediaLibraryRepository)
     val videoTrimProcessor = VideoTrimProcessor(appContext, storageManager)
     val videoBatchCutProcessor = VideoBatchCutProcessor(appContext, storageManager)
@@ -129,12 +145,18 @@ class AppContainer(context: Context) {
     val visionOnnxModelManager = VisionOnnxModelManager(appContext, okHttpClient)
     val subtitleProcessor = SubtitleProcessor(storageManager)
     val aiService = VidiohatakAiService()
+    val assistantCommandRouter = AssistantCommandRouter()
     val aiVideoDirectorService = AiVideoDirectorService()
     val speechVideoIntelligenceService = SpeechVideoIntelligenceService()
     val speechIntelligenceStore = SpeechIntelligenceStore(appContext)
     val proCameraSessionController = ProCameraSessionController(appContext, storageManager)
     val screenRecorderManager = ScreenRecorderManager(appContext, storageManager)
     val projectManager = ProjectManager(projectRepository)
+    val projectWorkspaceCoordinator = ProjectWorkspaceCoordinator(appContext, projectRepository, storageManager)
+    val workflowRecipeEngine = WorkflowRecipeEngine(appContext)
+    val lanTransferServerManager = LanTransferServerManager {
+        java.io.File(storageManager.downloadsDir, "LAN_Received")
+    }
     val backupManager = BackupManager(
         context = appContext,
         cryptoManager = cryptoManager,
@@ -142,7 +164,11 @@ class AppContainer(context: Context) {
         preferencesRepository = preferencesRepository,
         linkHistoryRepository = linkHistoryRepository,
         projectRepository = projectRepository,
-        backupRepository = backupRepository
+        backupRepository = backupRepository,
+        mediaLibraryRepository = mediaLibraryRepository,
+        automationRepository = automationRepository,
+        recipesJsonProvider = { workflowRecipeEngine.exportRecipesJson() },
+        recipesJsonRestorer = { workflowRecipeEngine.importRecipesJson(it) }
     )
     val automationManager = AutomationManager(appContext, automationRepository, storageManager)
 
@@ -153,6 +179,11 @@ class AppContainer(context: Context) {
         DownloaderDependencies.storageManager = storageManager
         DownloaderDependencies.notificationManager = notificationManager
         DownloaderDependencies.downloadController = downloadController
+        DownloaderDependencies.mediaStorePublisher = mediaStorePublisher
+
+        notificationManager.privacyHideDetailsProvider = {
+            privateVaultManager.shouldHideNotificationDetails()
+        }
 
         AutomationDependencies.storageManager = storageManager
         AutomationDependencies.automationRepository = automationRepository
@@ -160,6 +191,7 @@ class AppContainer(context: Context) {
 
         appScope.launch {
             runCatching { mediaLibraryRepository.ensureDefaultCategories() }
+            runCatching { automationManager.ensureDefaultRules() }
             runCatching { downloadController.recoverPendingDownloads() }
         }
     }

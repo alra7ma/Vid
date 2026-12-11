@@ -69,6 +69,7 @@ import com.vidiohatak.settings.SettingsViewModel
 import com.vidiohatak.ui.components.EmptyStatePanel
 import com.vidiohatak.ui.components.SectionCard
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.ManagementEcosystemViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -183,6 +184,8 @@ fun StatsScreen(
 @Composable
 fun BackupAndSecurityScreen(
     viewModel: MainAppViewModel,
+    managementViewModel: ManagementEcosystemViewModel? = null,
+    onOpenPrivateVault: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -201,12 +204,33 @@ fun BackupAndSecurityScreen(
         if (uri != null) viewModel.restoreBackup(uri)
     }
 
+    val syncFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            managementViewModel?.backupToSafFolder(treeUri, encryptWithKeystore)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenHeader(title = "النسخ الاحتياطي والأمان", onBack = onBack) }
+        item {
+            SectionCard(
+                title = "نطاق النسخ والاستعادة (بيانات المكتبة مقابل الوسائط)",
+                subtitle = "توضيح مهم قبل الاستعادة",
+                icon = Icons.Default.Backup
+            ) {
+                Text(
+                    com.vidiohatak.backup.BackupManager.RESTORE_SCOPE_EXPLANATION_AR,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         item {
             SectionCard(
                 title = "حماية Android Keystore AES-256-GCM",
@@ -240,6 +264,11 @@ fun BackupAndSecurityScreen(
                     ) {
                         Text("حفظ نسخة محلية")
                     }
+                    if (managementViewModel != null) {
+                        FilledTonalButton(onClick = { syncFolderLauncher.launch(null) }) {
+                            Text("حفظ لمجلد سحابي/خارجي (SAF)")
+                        }
+                    }
                     OutlinedButton(
                         onClick = { restoreBackupLauncher.launch(arrayOf("*/*")) },
                         modifier = Modifier.testTag("restore_backup_button")
@@ -247,6 +276,9 @@ fun BackupAndSecurityScreen(
                         Icon(Icons.Default.Restore, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("استعادة من ملف")
+                    }
+                    OutlinedButton(onClick = onOpenPrivateVault) {
+                        Text("فتح الخزنة الخاصة (Vault)")
                     }
                 }
             }
@@ -265,6 +297,7 @@ fun BackupAndSecurityScreen(
 @Composable
 fun AutomationScreen(
     viewModel: MainAppViewModel,
+    onOpenWorkflowRecipes: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -276,6 +309,17 @@ fun AutomationScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenHeader(title = "الأتمتة والمهام المجدولة", onBack = onBack) }
+        item {
+            SectionCard(
+                title = "وصفات سير العمل الجماعية (Workflow Recipes)",
+                subtitle = "سلاسل خطوات قابلة للتشغيل على عدة ملفات بعد تأكيدك",
+                icon = Icons.Default.Tune
+            ) {
+                Button(onClick = onOpenWorkflowRecipes) {
+                    Text("فتح وصفات سير العمل")
+                }
+            }
+        }
         items(rules, key = { it.id }) { rule ->
             SectionCard(title = rule.title, subtitle = rule.description, icon = Icons.Default.Schedule) {
                 Row(

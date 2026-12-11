@@ -24,6 +24,7 @@ dependencies {
   implementation(project(":notifications"))
   implementation(project(":linkresolver"))
   implementation(project(":media"))
+  implementation(project(":platform"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.okhttp)

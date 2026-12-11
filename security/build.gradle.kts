@@ -18,5 +18,10 @@ android {
 
 dependencies {
   implementation(project(":core"))
+  implementation(project(":domain"))
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.biometric)
+  implementation(libs.androidx.fragment)
+  implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.moshi.kotlin)
 }

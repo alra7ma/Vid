@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -94,11 +95,22 @@ import com.vidiohatak.ui.screens.separation.AudioSeparationScreen
 import com.vidiohatak.ui.screens.videostudio.VideoStudioScreen
 import com.vidiohatak.ui.screens.visuallab.VideoEnhancementLabScreen
 import com.vidiohatak.ui.theme.VidiohatakTheme
+import com.vidiohatak.domain.AssistantActionType
+import com.vidiohatak.domain.MediaType
+import com.vidiohatak.ui.screens.management.CapabilityCenterScreen
+import com.vidiohatak.ui.screens.management.EnhancedProjectsScreen
+import com.vidiohatak.ui.screens.management.MediaRecoveryScreen
+import com.vidiohatak.ui.screens.management.PrivateVaultScreen
+import com.vidiohatak.ui.screens.management.SmartSharingAndLanScreen
+import com.vidiohatak.ui.screens.management.SmartStorageScreen
+import com.vidiohatak.ui.screens.management.VoiceCommandAndAiAssistantScreen
+import com.vidiohatak.ui.screens.management.WorkflowRecipesScreen
 import com.vidiohatak.ui.viewmodel.AiVideoCreatorViewModel
 import com.vidiohatak.ui.viewmodel.AudioSeparationViewModel
 import com.vidiohatak.ui.viewmodel.AudioStudioViewModel
 import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
+import com.vidiohatak.ui.viewmodel.ManagementEcosystemViewModel
 import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
 import com.vidiohatak.ui.viewmodel.ProCameraViewModel
@@ -151,6 +163,13 @@ sealed interface SubRoute {
     data object SubtitleStudio : SubRoute
     data object AiStudio : SubRoute
     data object Projects : SubRoute
+    data object SmartStorage : SubRoute
+    data object PrivateVault : SubRoute
+    data object MediaRecovery : SubRoute
+    data object VoiceAssistant : SubRoute
+    data object WorkflowRecipes : SubRoute
+    data object SmartSharingLan : SubRoute
+    data object CapabilityCenter : SubRoute
     data object Stats : SubRoute
     data object Backup : SubRoute
     data object Automation : SubRoute
@@ -172,6 +191,7 @@ fun VidiohatakAppRoot(
     aiVideoCreatorViewModel: AiVideoCreatorViewModel,
     speechIntelligenceViewModel: SpeechVideoIntelligenceViewModel,
     proCameraViewModel: ProCameraViewModel,
+    managementViewModel: ManagementEcosystemViewModel,
     settingsViewModel: SettingsViewModel,
     mediaInspector: MediaInspector,
     storageManager: StorageWorkspaceManager,
@@ -206,6 +226,9 @@ fun VidiohatakAppRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 mainViewModel.onAppForegroundResume()
                 libraryViewModel.refreshLibrary()
+                managementViewModel.onAppResumed()
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                managementViewModel.onAppPaused()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -259,6 +282,12 @@ fun VidiohatakAppRoot(
         }
     }
 
+    LaunchedEffect(managementViewModel) {
+        managementViewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
     fun openToolByKey(key: String, uri: String? = null) {
         subRoute = when (key) {
             "inbox" -> SubRoute.SmartLinkInbox
@@ -285,6 +314,13 @@ fun VidiohatakAppRoot(
             "subtitle" -> SubRoute.SubtitleStudio
             "ai" -> SubRoute.AiStudio
             "projects" -> SubRoute.Projects
+            "smartstorage" -> SubRoute.SmartStorage
+            "vault" -> SubRoute.PrivateVault
+            "recovery" -> SubRoute.MediaRecovery
+            "voiceassistant" -> SubRoute.VoiceAssistant
+            "recipes" -> SubRoute.WorkflowRecipes
+            "sharing" -> SubRoute.SmartSharingLan
+            "capabilities" -> SubRoute.CapabilityCenter
             "stats" -> SubRoute.Stats
             "backup" -> SubRoute.Backup
             "automation" -> SubRoute.Automation
@@ -373,6 +409,12 @@ fun VidiohatakAppRoot(
                                 }
                             },
                             actions = {
+                                IconButton(
+                                    onClick = { subRoute = SubRoute.VoiceAssistant },
+                                    modifier = Modifier.testTag("topbar_voice_button")
+                                ) {
+                                    Icon(Icons.Default.Mic, contentDescription = "الأوامر الصوتية والمساعد")
+                                }
                                 IconButton(
                                     onClick = { subRoute = SubRoute.SmartLinkInbox },
                                     modifier = Modifier.testTag("topbar_inbox_button")
@@ -686,11 +728,113 @@ fun VidiohatakAppRoot(
                                 viewModel = mainViewModel,
                                 onBack = { subRoute = SubRoute.None }
                             )
-                            SubRoute.Projects -> ProjectsScreen(
-                                viewModel = mainViewModel,
+                            SubRoute.Projects -> EnhancedProjectsScreen(
+                                viewModel = managementViewModel,
                                 onPlayOutput = { uri, title, isAudio ->
                                     subRoute = SubRoute.Player(uri, title, isAudio)
                                 },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.SmartStorage -> SmartStorageScreen(
+                                viewModel = managementViewModel,
+                                onOpenDuplicates = { subRoute = SubRoute.Duplicates },
+                                onOpenVideoCompressor = { subRoute = SubRoute.VideoEditor() },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.PrivateVault -> PrivateVaultScreen(
+                                viewModel = managementViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.MediaRecovery -> MediaRecoveryScreen(
+                                viewModel = managementViewModel,
+                                onOpenMultiTrackRecovered = { subRoute = SubRoute.MultiTrackStudio() },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.VoiceAssistant -> VoiceCommandAndAiAssistantScreen(
+                                viewModel = managementViewModel,
+                                onExecuteParsedCommand = { cmd ->
+                                    val latestVideo = mainViewModel.libraryMedia.value
+                                        .firstOrNull { it.mediaType == MediaType.VIDEO }
+                                    when (cmd.actionType) {
+                                        AssistantActionType.OPEN_LIBRARY -> {
+                                            currentTab = MainTab.LIBRARY
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.OPEN_PROJECTS -> {
+                                            subRoute = SubRoute.Projects
+                                        }
+                                        AssistantActionType.CHECK_CLIPBOARD -> {
+                                            mainViewModel.checkClipboardExplicitly(analyzeImmediately = true, downloadIfDirect = false)
+                                            currentTab = MainTab.HOME
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.ANALYZE_LINK -> {
+                                            if (!cmd.parameter.isNullOrBlank()) {
+                                                mainViewModel.updateLinkInput(cmd.parameter!!)
+                                            }
+                                            mainViewModel.analyzeCurrentLink(openInspector = true)
+                                            currentTab = MainTab.HOME
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.OPEN_LAST_VIDEO, AssistantActionType.PLAY_LAST_VIDEO -> {
+                                            if (latestVideo != null) {
+                                                subRoute = SubRoute.Player(latestVideo.uriString, latestVideo.title, false)
+                                            } else {
+                                                coroutineScope.launch { snackbarHostState.showSnackbar("لا توجد فيديوهات في المكتبة حالياً") }
+                                            }
+                                        }
+                                        AssistantActionType.SEARCH_VIDEO -> {
+                                            if (!cmd.parameter.isNullOrBlank()) {
+                                                libraryViewModel.updateSearchQuery { it.copy(text = cmd.parameter!!) }
+                                            }
+                                            currentTab = MainTab.LIBRARY
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.SHOW_LARGE_FILES -> {
+                                            subRoute = SubRoute.SmartStorage
+                                        }
+                                        AssistantActionType.START_ALLOWED_DOWNLOADS -> {
+                                            mainViewModel.resumeAllDownloads()
+                                            currentTab = MainTab.DOWNLOADS
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.PAUSE_DOWNLOADS -> {
+                                            mainViewModel.pauseAllDownloads()
+                                            currentTab = MainTab.DOWNLOADS
+                                            subRoute = SubRoute.None
+                                        }
+                                        AssistantActionType.EXTRACT_AUDIO, AssistantActionType.CLEAN_RECORDING -> {
+                                            subRoute = SubRoute.AudioEditor(latestVideo?.uriString)
+                                        }
+                                        AssistantActionType.CREATE_PHOTO_VIDEO -> {
+                                            subRoute = SubRoute.PhotoToVideo()
+                                        }
+                                        AssistantActionType.SEPARATE_VOCALS -> {
+                                            subRoute = SubRoute.AudioSeparation(latestVideo?.uriString)
+                                        }
+                                        AssistantActionType.CREATE_SUBTITLES -> {
+                                            subRoute = SubRoute.SpeechVideoIntelligence(latestVideo?.uriString)
+                                        }
+                                        AssistantActionType.COMPRESS_VIDEO -> {
+                                            subRoute = SubRoute.VideoEditor(latestVideo?.uriString)
+                                        }
+                                        AssistantActionType.UNKNOWN -> {
+                                            subRoute = SubRoute.AiStudio
+                                        }
+                                    }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.WorkflowRecipes -> WorkflowRecipesScreen(
+                                viewModel = managementViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.SmartSharingLan -> SmartSharingAndLanScreen(
+                                viewModel = managementViewModel,
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            SubRoute.CapabilityCenter -> CapabilityCenterScreen(
+                                viewModel = managementViewModel,
                                 onBack = { subRoute = SubRoute.None }
                             )
                             SubRoute.Stats -> StatsScreen(
@@ -700,10 +844,13 @@ fun VidiohatakAppRoot(
                             )
                             SubRoute.Backup -> BackupAndSecurityScreen(
                                 viewModel = mainViewModel,
+                                managementViewModel = managementViewModel,
+                                onOpenPrivateVault = { subRoute = SubRoute.PrivateVault },
                                 onBack = { subRoute = SubRoute.None }
                             )
                             SubRoute.Automation -> AutomationScreen(
                                 viewModel = mainViewModel,
+                                onOpenWorkflowRecipes = { subRoute = SubRoute.WorkflowRecipes },
                                 onBack = { subRoute = SubRoute.None }
                             )
                             SubRoute.Notifications -> NotificationsScreen(

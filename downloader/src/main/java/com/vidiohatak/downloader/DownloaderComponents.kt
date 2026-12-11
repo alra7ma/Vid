@@ -21,6 +21,7 @@ import com.vidiohatak.domain.MediaType
 import com.vidiohatak.domain.PreferencesRepository
 import com.vidiohatak.domain.SmartMediaAnalysis
 import com.vidiohatak.notifications.AppNotificationManager
+import com.vidiohatak.platform.MediaStorePublisher
 import com.vidiohatak.storage.StorageWorkspaceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ object DownloaderDependencies {
     lateinit var storageManager: StorageWorkspaceManager
     lateinit var notificationManager: AppNotificationManager
     lateinit var downloadController: DownloadController
+    var mediaStorePublisher: MediaStorePublisher? = null
 
     fun isInitialized(): Boolean =
         ::okHttpClient.isInitialized &&
@@ -80,10 +82,23 @@ class DownloadWorker(
 
             when (outcome) {
                 is TransferOutcome.Completed -> {
+                    val completedTask = runCatching {
+                        DownloaderDependencies.downloadRepository.getDownloadById(taskId)
+                    }.getOrNull()
+                    if (completedTask != null) {
+                        runCatching {
+                            DownloaderDependencies.mediaStorePublisher?.publishFile(
+                                sourceFile = outcome.destFile,
+                                mediaType = completedTask.mediaType,
+                                mimeType = completedTask.mimeType,
+                                subFolderName = "Vidiohatak"
+                            )
+                        }
+                    }
                     runCatching {
                         DownloaderDependencies.notificationManager.postNotification(
                             title = "اكتمل التنزيل بنجاح",
-                            message = "تم حفظ ${outcome.destFile.name} والتحقق من سلامته.",
+                            message = "تم حفظ ${outcome.destFile.name} في Movies/Vidiohatak والتحقق من سلامته.",
                             channelId = AppNotificationManager.CHANNEL_DOWNLOADS,
                             category = "التنزيلات"
                         )

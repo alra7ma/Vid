@@ -32,11 +32,15 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhotoFilter
@@ -46,10 +50,12 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -273,20 +279,55 @@ fun StudioHubScreen(
             }
 
             item {
-                SectionCard(title = "الإدارة والنظام", icon = Icons.Default.FolderCopy) {
+                SectionCard(title = "الإدارة والتخزين والحماية والاتصال", icon = Icons.Default.FolderCopy) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilledTonalButton(onClick = { onOpenTool("duplicates") }) {
-                            Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
+                        FilledTonalButton(onClick = { onOpenTool("smartstorage") }) {
+                            Icon(Icons.Default.SdStorage, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("ذكاء التكرار")
+                            Text("التخزين الذكي")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("vault") }) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("الخزنة الخاصة")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("recovery") }) {
+                            Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("استعادة الوسائط")
                         }
                         FilledTonalButton(onClick = { onOpenTool("projects") }) {
                             Icon(Icons.Default.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("المشروعات")
+                            Text("مشاريعي والإصدارات")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("voiceassistant") }) {
+                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("الأوامر الصوتية")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("recipes") }) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("وصفات سير العمل")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("sharing") }) {
+                            Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("النقل المحلي والبث")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("capabilities") }) {
+                            Icon(Icons.Default.DeveloperBoard, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("القدرات والإضافات")
+                        }
+                        FilledTonalButton(onClick = { onOpenTool("duplicates") }) {
+                            Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ذكاء التكرار")
                         }
                         FilledTonalButton(onClick = { onOpenTool("stats") }) {
                             Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))

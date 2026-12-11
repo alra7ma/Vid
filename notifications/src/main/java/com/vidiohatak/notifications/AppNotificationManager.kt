@@ -63,20 +63,28 @@ class AppNotificationManager(
         }
     }
 
+    @Volatile
+    var privacyHideDetailsProvider: () -> Boolean = { false }
+
     fun postNotification(
         title: String,
         message: String,
         channelId: String = CHANNEL_STUDIO,
         category: String = "عام",
-        notificationId: Int = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        notificationId: Int = (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
+        containsSensitiveMediaInfo: Boolean = false
     ) {
+        val hideDetails = containsSensitiveMediaInfo || privacyHideDetailsProvider()
+        val displayTitle = if (hideDetails) "تحديث فيديوهاتك" else title
+        val displayMessage = if (hideDetails) "تمت العملية بنجاح (تم إخفاء التفاصيل لحماية الخصوصية)" else message
+
         scope.launch {
             runCatching {
                 repository.addNotification(
                     AppNotificationRecord(
                         id = UUID.randomUUID().toString(),
-                        title = title,
-                        message = message,
+                        title = displayTitle,
+                        message = displayMessage,
                         category = category
                     )
                 )
@@ -87,8 +95,9 @@ class AppNotificationManager(
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(title)
-            .setContentText(message)
+            .setContentTitle(displayTitle)
+            .setContentText(displayMessage)
+            .setVisibility(if (hideDetails) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
 
