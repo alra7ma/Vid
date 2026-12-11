@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -57,6 +59,7 @@ import androidx.media3.ui.PlayerView
 import com.vidiohatak.core.Formatters
 import kotlinx.coroutines.delay
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun VidiohatakMediaPlayer(
@@ -64,12 +67,18 @@ fun VidiohatakMediaPlayer(
     title: String,
     isAudioOnly: Boolean,
     modifier: Modifier = Modifier,
+    initialPositionMs: Long = 0L,
+    seekRequest: Pair<Int, Long>? = null,
+    loopEnabled: Boolean = false,
+    loopStartMs: Long? = null,
+    loopEndMs: Long? = null,
+    onPositionChanged: (Long) -> Unit = {},
     onError: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var isPlaying by remember { mutableStateOf(false) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    var positionMs by remember { mutableLongStateOf(0L) }
+    var positionMs by remember { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var isMuted by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var playerError by remember { mutableStateOf<String?>(null) }
@@ -90,12 +99,24 @@ fun VidiohatakMediaPlayer(
         runCatching {
             val item = MediaItem.fromUri(Uri.parse(mediaUri))
             player.setMediaItem(item)
+            if (initialPositionMs > 0L) {
+                player.seekTo(initialPositionMs)
+            }
             player.prepare()
             player.playWhenReady = true
         }.onFailure { err ->
             val msg = "تعذر تحميل الملف: ${err.localizedMessage ?: "غير مدعوم"}"
             playerError = msg
             onError(msg)
+        }
+    }
+
+    LaunchedEffect(seekRequest, exoPlayer) {
+        val req = seekRequest ?: return@LaunchedEffect
+        val player = exoPlayer ?: return@LaunchedEffect
+        runCatching {
+            player.seekTo(req.second.coerceAtLeast(0L))
+            positionMs = req.second.coerceAtLeast(0L)
         }
     }
 
@@ -128,14 +149,20 @@ fun VidiohatakMediaPlayer(
         }
     }
 
-    LaunchedEffect(isPlaying, exoPlayer) {
+    LaunchedEffect(isPlaying, exoPlayer, loopEnabled, loopStartMs, loopEndMs) {
         val player = exoPlayer ?: return@LaunchedEffect
         while (true) {
-            positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(positionMs)
+            val currentPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(positionMs)
+            positionMs = currentPos
+            onPositionChanged(currentPos)
+            if (loopEnabled && loopStartMs != null && loopEndMs != null && loopEndMs > loopStartMs + 250L && currentPos >= loopEndMs) {
+                runCatching { player.seekTo(loopStartMs) }
+                positionMs = loopStartMs
+            }
             if (durationMs <= 0L) {
                 durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
             }
-            delay(350L)
+            delay(250L)
         }
     }
 
@@ -294,13 +321,13 @@ fun VidiohatakMediaPlayer(
 
         Spacer(Modifier.height(8.dp))
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(Icons.Default.Speed, contentDescription = "سرعة التشغيل", tint = MaterialTheme.colorScheme.primary)
-            listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
+            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
                 FilterChip(
                     selected = speed == rate,
                     onClick = {

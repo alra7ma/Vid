@@ -116,6 +116,7 @@ dependencies {
   implementation(project(":automation"))
   implementation(project(":notifications"))
   implementation(project(":settings"))
+  implementation(project(":camera"))
   implementation(project(":ui"))
 
   implementation(platform(libs.androidx.compose.bom))
@@ -146,6 +147,7 @@ dependencies {
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
+  testImplementation(libs.androidx.exifinterface)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

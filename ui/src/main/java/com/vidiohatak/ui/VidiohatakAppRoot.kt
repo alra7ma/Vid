@@ -85,6 +85,8 @@ import com.vidiohatak.ui.screens.SubtitleStudioScreen
 import com.vidiohatak.ui.screens.UltimatePlayerScreen
 import com.vidiohatak.ui.screens.aicreator.AiVideoCreatorScreen
 import com.vidiohatak.ui.screens.audiostudio.AudioStudioScreen
+import com.vidiohatak.ui.screens.camera.ProCameraStudioScreen
+import com.vidiohatak.ui.screens.intelligence.SpeechVideoIntelligenceScreen
 import com.vidiohatak.ui.screens.multitrack.MultiTrackStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoEditingStudioScreen
 import com.vidiohatak.ui.screens.photostudio.PhotoToVideoStudioScreen
@@ -99,6 +101,8 @@ import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
+import com.vidiohatak.ui.viewmodel.ProCameraViewModel
+import com.vidiohatak.ui.viewmodel.SpeechVideoIntelligenceViewModel
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
 import com.vidiohatak.ui.viewmodel.VisualLabViewModel
 import kotlinx.coroutines.launch
@@ -120,7 +124,13 @@ sealed interface SubRoute {
     data object SmartLinkInbox : SubRoute
     data object BatchDownloadPro : SubRoute
     data object Duplicates : SubRoute
-    data class Player(val uri: String, val title: String, val isAudio: Boolean, val playlistId: String? = null) : SubRoute
+    data class Player(
+        val uri: String,
+        val title: String,
+        val isAudio: Boolean,
+        val playlistId: String? = null,
+        val initialSeekMs: Long? = null
+    ) : SubRoute
     data class VideoEditor(val uri: String? = null) : SubRoute
     data class AudioEditor(val uri: String? = null) : SubRoute
     data class AudioSeparation(val uri: String? = null) : SubRoute
@@ -133,6 +143,11 @@ sealed interface SubRoute {
     ) : SubRoute
     data class MultiTrackStudio(val uri: String? = null) : SubRoute
     data class AiVideoCreator(val uri: String? = null) : SubRoute
+    data class SpeechVideoIntelligence(val uri: String? = null) : SubRoute
+    data class ProCameraStudio(
+        val uri: String? = null,
+        val initialTabIndex: Int = 0
+    ) : SubRoute
     data object SubtitleStudio : SubRoute
     data object AiStudio : SubRoute
     data object Projects : SubRoute
@@ -155,6 +170,8 @@ fun VidiohatakAppRoot(
     visualLabViewModel: VisualLabViewModel,
     multiTrackViewModel: MultiTrackStudioViewModel,
     aiVideoCreatorViewModel: AiVideoCreatorViewModel,
+    speechIntelligenceViewModel: SpeechVideoIntelligenceViewModel,
+    proCameraViewModel: ProCameraViewModel,
     settingsViewModel: SettingsViewModel,
     mediaInspector: MediaInspector,
     storageManager: StorageWorkspaceManager,
@@ -258,6 +275,13 @@ fun VidiohatakAppRoot(
             "imageai" -> SubRoute.VisualLab(uri, isVideo = false, initialTabIndex = 3)
             "multitrack" -> SubRoute.MultiTrackStudio(uri)
             "aicreator" -> SubRoute.AiVideoCreator(uri)
+            "speechintelligence" -> SubRoute.SpeechVideoIntelligence(uri)
+            "procamera" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 0)
+            "screenrecorder" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 1)
+            "teleprompter" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 2)
+            "multicamera" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 3)
+            "compositing" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 4)
+            "privacycleaner" -> SubRoute.ProCameraStudio(uri, initialTabIndex = 5)
             "subtitle" -> SubRoute.SubtitleStudio
             "ai" -> SubRoute.AiStudio
             "projects" -> SubRoute.Projects
@@ -505,6 +529,7 @@ fun VidiohatakAppRoot(
                                 title = route.title,
                                 isAudioOnly = route.isAudio,
                                 playlistId = route.playlistId,
+                                initialSeekMs = route.initialSeekMs,
                                 libraryViewModel = libraryViewModel,
                                 onShowMessage = { msg ->
                                     coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
@@ -611,6 +636,41 @@ fun VidiohatakAppRoot(
                                     subRoute = SubRoute.MultiTrackStudio()
                                 },
                                 onPlayExportedMedia = { uri, title, isAudio ->
+                                    subRoute = SubRoute.Player(uri, title, isAudio)
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.SpeechVideoIntelligence -> SpeechVideoIntelligenceScreen(
+                                initialUri = route.uri,
+                                viewModel = speechIntelligenceViewModel,
+                                onJumpToPlayer = { uri, title, isAudio, seekMs ->
+                                    subRoute = SubRoute.Player(
+                                        uri = uri,
+                                        title = title,
+                                        isAudio = isAudio,
+                                        initialSeekMs = seekMs
+                                    )
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onBack = { subRoute = SubRoute.None }
+                            )
+                            is SubRoute.ProCameraStudio -> ProCameraStudioScreen(
+                                initialTabIndex = route.initialTabIndex,
+                                initialUri = route.uri,
+                                viewModel = proCameraViewModel,
+                                onOpenInVideoEditor = { uri -> subRoute = SubRoute.VideoEditor(uri) },
+                                onOpenInPhotoStudio = { uri -> subRoute = SubRoute.PhotoStudio(uri) },
+                                onOpenUriInMultiTrack = { uri -> subRoute = SubRoute.MultiTrackStudio(uri) },
+                                onOpenProjectInMultiTrack = { projectState ->
+                                    multiTrackViewModel.loadExternalProject(projectState)
+                                    subRoute = SubRoute.MultiTrackStudio()
+                                },
+                                onPlayMedia = { uri, title, isAudio ->
                                     subRoute = SubRoute.Player(uri, title, isAudio)
                                 },
                                 onShowMessage = { msg ->

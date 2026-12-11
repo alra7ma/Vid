@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
@@ -41,10 +42,13 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -165,6 +169,34 @@ fun StudioHubScreen(
                             subtitle = "منشئ تلقائي، المخرج الذكي، Beat Sync، فيديوهات قصيرة 9:16، وثائقي، إعلانات، عروض وأغلفة",
                             tag = "tool_ai_creator_card",
                             onClick = { onOpenTool("aicreator") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.CameraAlt,
+                            title = "الكاميرا الاحترافية، الملقن، وتعدد الكاميرات",
+                            subtitle = "تصوير فيديو/صور بإعدادات الجهاز الفعلية، Teleprompter، مزامنة وتركيب الكاميرات، كروما وأقنعة",
+                            tag = "tool_pro_camera_card",
+                            onClick = { onOpenTool("procamera") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.ScreenShare,
+                            title = "مسجل الشاشة الرسمي (Screen Recorder)",
+                            subtitle = "تسجيل الشاشة مع الميكروفون أو الصوت الداخلي للنظام (Android 10+) وإرسال التسجيل للمحرر",
+                            tag = "tool_screen_recorder_card",
+                            onClick = { onOpenTool("screenrecorder") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.PrivacyTip,
+                            title = "منظف الخصوصية الذكي (EXIF + التمويه والتتبع)",
+                            subtitle = "حذف GPS وEXIF، رصد وتمويه الوجوه واللوحات وأرقام الهواتف مع معاينة فورية وتتبع عبر المشاهد",
+                            tag = "tool_privacy_cleaner_card",
+                            onClick = { onOpenTool("privacycleaner") }
+                        )
+                        StudioToolRow(
+                            icon = Icons.Default.Translate,
+                            title = "استوديو التفريغ والترجمة والدبلجة والبحث الذكي",
+                            subtitle = "Speech-to-Text، بحث بالكلام وOCR، تلخيص، اسأل عن الفيديو، ترجمة تلقائية، دبلجة، محاضرات ومذاكرة",
+                            tag = "tool_speech_intelligence_card",
+                            onClick = { onOpenTool("speechintelligence") }
                         )
                         StudioToolRow(
                             icon = Icons.Default.Layers,

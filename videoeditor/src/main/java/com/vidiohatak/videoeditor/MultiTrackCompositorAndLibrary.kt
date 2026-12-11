@@ -94,8 +94,12 @@ object MultiTrackFrameCompositor {
                 } else null
 
                 if (mediaBmp != null) {
-                    val prepared = applyMaskAndFeatherIfNeeded(
+                    val keyed = applyChromaKeyIfNeeded(
                         source = mediaBmp,
+                        comp = clip.compositing
+                    )
+                    val prepared = applyMaskAndFeatherIfNeeded(
+                        source = keyed,
                         maskShape = clip.compositing.maskShape,
                         feathering = clip.compositing.feathering
                     )
@@ -108,7 +112,8 @@ object MultiTrackFrameCompositor {
                         canvasW = w,
                         canvasH = h
                     )
-                    if (prepared !== mediaBmp) prepared.recycle()
+                    if (prepared !== keyed) prepared.recycle()
+                    if (keyed !== mediaBmp) keyed.recycle()
                 }
 
                 if (clip.compositing.shapeKind != CompositingShapeKind.NONE || clip.textContent.isNotBlank()) {
@@ -132,6 +137,43 @@ object MultiTrackFrameCompositor {
             }
         }
         return canvasBitmap
+    }
+
+    fun applyChromaKeyIfNeeded(
+        source: Bitmap,
+        comp: ClipCompositingConfig
+    ): Bitmap {
+        if (!comp.chromaKeyEnabled) return source
+        val w = source.width.coerceAtLeast(1)
+        val h = source.height.coerceAtLeast(1)
+        val px = IntArray(w * h)
+        source.getPixels(px, 0, w, 0, 0, w, h)
+
+        val keyInt = comp.chromaKeyColorArgb.toInt()
+        val kr = Color.red(keyInt) / 255f
+        val kg = Color.green(keyInt) / 255f
+        val kb = Color.blue(keyInt) / 255f
+        val ky = 0.299f * kr + 0.587f * kg + 0.114f * kb
+        val kcb = 0.564f * (kb - ky)
+        val kcr = 0.713f * (kr - ky)
+
+        val sim = comp.chromaKeySimilarity.coerceIn(0.04f, 0.85f)
+        val sm = comp.chromaKeySmoothness.coerceIn(0.02f, 0.5f)
+
+        for (i in px.indices) {
+            val c = px[i]
+            val r = Color.red(c) / 255f
+            val g = Color.green(c) / 255f
+            val b = Color.blue(c) / 255f
+            val y = 0.299f * r + 0.587f * g + 0.114f * b
+            val cb = 0.564f * (b - y)
+            val cr = 0.713f * (r - y)
+            val dist = sqrt((cb - kcb) * (cb - kcb) + (cr - kcr) * (cr - kcr))
+            val alphaMult = smoothstep(sim, sim + sm, dist)
+            val a = (Color.alpha(c) * alphaMult).roundToInt().coerceIn(0, 255)
+            px[i] = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     fun applyMaskAndFeatherIfNeeded(

@@ -22,10 +22,12 @@ dependencies {
   implementation(project(":storage"))
   implementation(project(":media"))
   implementation(project(":audioeditor"))
+  implementation(project(":subtitle"))
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.androidx.media3.common)
   implementation(libs.androidx.media3.transformer)
   implementation(libs.androidx.media3.effect)
   implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.exifinterface)
 }

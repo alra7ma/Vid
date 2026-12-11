@@ -47,5 +47,6 @@ include(
   ":automation",
   ":notifications",
   ":settings",
+  ":camera",
   ":ui",
 )

@@ -22,6 +22,8 @@ import com.vidiohatak.ui.viewmodel.LibraryAndPlayerViewModel
 import com.vidiohatak.ui.viewmodel.MainAppViewModel
 import com.vidiohatak.ui.viewmodel.MultiTrackStudioViewModel
 import com.vidiohatak.ui.viewmodel.PhotoStudioViewModel
+import com.vidiohatak.ui.viewmodel.ProCameraViewModel
+import com.vidiohatak.ui.viewmodel.SpeechVideoIntelligenceViewModel
 import com.vidiohatak.ui.viewmodel.VideoStudioViewModel
 import com.vidiohatak.ui.viewmodel.VisualLabViewModel
 
@@ -237,6 +239,47 @@ class MainActivity : ComponentActivity() {
             }
         )[AiVideoCreatorViewModel::class.java]
 
+        val speechIntelligenceViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return SpeechVideoIntelligenceViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager,
+                        subtitleProcessor = container.subtitleProcessor,
+                        audioFormatExporter = container.audioFormatExporter,
+                        ttsSynthesizer = container.ttsSynthesizer,
+                        multiTrackExporter = container.multiTrackVideoExporter,
+                        intelligenceService = container.speechVideoIntelligenceService,
+                        store = container.speechIntelligenceStore,
+                        mediaLibraryRepository = container.mediaLibraryRepository
+                    ) as T
+                }
+            }
+        )[SpeechVideoIntelligenceViewModel::class.java]
+
+        val proCameraViewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return ProCameraViewModel(
+                        appContext = applicationContext,
+                        storageManager = container.storageManager,
+                        mediaInspector = container.mediaInspector,
+                        projectManager = container.projectManager,
+                        multiTrackExporter = container.multiTrackVideoExporter,
+                        motionAnalyzer = container.videoMotionAnalyzer,
+                        cameraController = container.proCameraSessionController,
+                        screenRecorderManager = container.screenRecorderManager
+                    ) as T
+                }
+            }
+        )[ProCameraViewModel::class.java]
+
         setContent {
             VidiohatakAppRoot(
                 mainViewModel = mainViewModel,
@@ -248,6 +291,8 @@ class MainActivity : ComponentActivity() {
                 visualLabViewModel = visualLabViewModel,
                 multiTrackViewModel = multiTrackViewModel,
                 aiVideoCreatorViewModel = aiVideoCreatorViewModel,
+                speechIntelligenceViewModel = speechIntelligenceViewModel,
+                proCameraViewModel = proCameraViewModel,
                 settingsViewModel = settingsViewModel,
                 mediaInspector = container.mediaInspector,
                 storageManager = container.storageManager,

@@ -117,6 +117,7 @@ import kotlinx.coroutines.delay
 fun UltimateVideoPlayer(
     playlist: List<PlaylistTrackItem>,
     initialIndex: Int = 0,
+    initialSeekMs: Long? = null,
     savedPositionForUri: (String) -> Long = { 0L },
     bookmarksForUri: (String) -> List<MediaBookmark> = { emptyList() },
     onSavePlaybackPosition: (uri: String, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
@@ -211,9 +212,9 @@ fun UltimateVideoPlayer(
                 builder.setSubtitleConfigurations(listOf(subConfig))
             }
 
-            val resumePos = savedPositionForUri(currentTrack.uri)
+            val resumePos = initialSeekMs?.takeIf { it > 0L } ?: savedPositionForUri(currentTrack.uri)
             player.setMediaItem(builder.build())
-            if (resumePos > 2_000L) {
+            if (resumePos > 0L) {
                 player.seekTo(resumePos)
                 positionMs = resumePos
             }
@@ -270,8 +271,8 @@ fun UltimateVideoPlayer(
                         durationMs = player.duration.coerceAtLeast(0L)
                         if (initialSeekAppliedForUri != currentTrack.uri) {
                             initialSeekAppliedForUri = currentTrack.uri
-                            val resumePos = savedPositionForUri(currentTrack.uri)
-                            if (resumePos > 2_000L && player.currentPosition < 1_000L && (durationMs <= 0L || resumePos < durationMs - 2_000L)) {
+                            val resumePos = initialSeekMs?.takeIf { it > 0L } ?: savedPositionForUri(currentTrack.uri)
+                            if (resumePos > 0L && player.currentPosition < 1_000L && (durationMs <= 0L || resumePos < durationMs - 1_000L)) {
                                 player.seekTo(resumePos)
                             }
                         }

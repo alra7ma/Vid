@@ -25,6 +25,7 @@ fun UltimatePlayerScreen(
     title: String,
     isAudioOnly: Boolean,
     playlistId: String? = null,
+    initialSeekMs: Long? = null,
     libraryViewModel: LibraryAndPlayerViewModel,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
@@ -85,6 +86,7 @@ fun UltimatePlayerScreen(
             UltimateVideoPlayer(
                 playlist = queue,
                 initialIndex = initialIndex,
+                initialSeekMs = initialSeekMs,
                 savedPositionForUri = { uri ->
                     metadataRecords.firstOrNull { it.uriString == uri }?.lastPositionMs ?: 0L
                 },

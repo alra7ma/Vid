@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.Context
 import com.vidiohatak.ai.AiVideoDirectorService
+import com.vidiohatak.ai.SpeechVideoIntelligenceService
 import com.vidiohatak.ai.VidiohatakAiService
 import com.vidiohatak.audioeditor.AndroidTtsSynthesizer
 import com.vidiohatak.audioeditor.AudioFormatExporter
@@ -48,6 +49,9 @@ import com.vidiohatak.security.KeystoreCryptoManager
 import com.vidiohatak.storage.StorageWorkspaceManager
 import com.vidiohatak.subtitle.SubtitleProcessor
 import com.vidiohatak.videoeditor.MultiTrackVideoExporter
+import com.vidiohatak.camera.ProCameraSessionController
+import com.vidiohatak.camera.ScreenRecorderManager
+import com.vidiohatak.videoeditor.SpeechIntelligenceStore
 import com.vidiohatak.videoeditor.VideoBatchCutProcessor
 import com.vidiohatak.videoeditor.VideoEnhancementLabExporter
 import com.vidiohatak.videoeditor.VideoMotionAndStabilizationAnalyzer
@@ -126,6 +130,10 @@ class AppContainer(context: Context) {
     val subtitleProcessor = SubtitleProcessor(storageManager)
     val aiService = VidiohatakAiService()
     val aiVideoDirectorService = AiVideoDirectorService()
+    val speechVideoIntelligenceService = SpeechVideoIntelligenceService()
+    val speechIntelligenceStore = SpeechIntelligenceStore(appContext)
+    val proCameraSessionController = ProCameraSessionController(appContext, storageManager)
+    val screenRecorderManager = ScreenRecorderManager(appContext, storageManager)
     val projectManager = ProjectManager(projectRepository)
     val backupManager = BackupManager(
         context = appContext,

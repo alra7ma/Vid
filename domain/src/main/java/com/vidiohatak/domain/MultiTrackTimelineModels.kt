@@ -156,7 +156,11 @@ data class ClipCompositingConfig(
     val backgroundColorArgb: Long = 0xCC0F172AL,
     val fontSizeSp: Float = 30f,
     val borderWidthDp: Float = 3f,
-    val pipCorner: Int = 1           // 0=TL, 1=TR, 2=BL, 3=BR
+    val pipCorner: Int = 1,          // 0=TL, 1=TR, 2=BL, 3=BR
+    val chromaKeyEnabled: Boolean = false,
+    val chromaKeyColorArgb: Long = 0xFF00D040L,
+    val chromaKeySimilarity: Float = 0.28f,
+    val chromaKeySmoothness: Float = 0.14f
 )
 
 // ==================== 5. Clips, Tracks & Project State ====================
